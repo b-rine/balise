@@ -1,0 +1,26 @@
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from app.config import settings
+from app.main import app
+
+TABLES = ["ingest_batches", "poses", "imu_samples", "frame_meta", "ttc_estimates", "fpga_metrics", "runs"]
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def clean_tables():
+    yield
+    engine = create_async_engine(settings.database_url)
+    async with engine.begin() as conn:
+        for table in TABLES:
+            await conn.execute(text(f"TRUNCATE TABLE {table} CASCADE"))
+    await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def client():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        yield ac
