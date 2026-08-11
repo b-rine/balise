@@ -1,9 +1,10 @@
 from fastapi import FastAPI
 
-from app.routers import runs
+from app.routers import poses, runs
 
 app = FastAPI(title="Balise")
 app.include_router(runs.router)
+app.include_router(poses.router)
 
 
 @app.get("/health")

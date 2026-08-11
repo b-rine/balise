@@ -1,5 +1,6 @@
 from datetime import datetime
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
@@ -27,3 +28,21 @@ class RunOut(BaseModel):
     config_json: dict | None
     git_commit: str | None
     ground_truth_end_pose_json: dict | None
+
+
+class PoseRecord(BaseModel):
+    seq: int
+    t: float
+    x: float
+    y: float
+    z: float
+    qw: float
+    qx: float
+    qy: float
+    qz: float
+    cov_json: dict | None = None
+
+
+class PoseBatchCreate(BaseModel):
+    batch_id: UUID
+    records: list[PoseRecord]
