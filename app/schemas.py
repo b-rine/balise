@@ -46,3 +46,120 @@ class PoseRecord(BaseModel):
 class PoseBatchCreate(BaseModel):
     batch_id: UUID
     records: list[PoseRecord] = Field(min_length=1)
+
+
+class ImuRecord(BaseModel):
+    seq: int
+    t: float
+    ax: float
+    ay: float
+    az: float
+    gx: float
+    gy: float
+    gz: float
+
+
+class ImuBatchCreate(BaseModel):
+    batch_id: UUID
+    records: list[ImuRecord] = Field(min_length=1)
+
+
+class TtcRecord(BaseModel):
+    seq: int
+    t: float
+    object_id: str
+    ttc_seconds: float
+    bbox_json: dict | None = None
+
+
+class TtcBatchCreate(BaseModel):
+    batch_id: UUID
+    records: list[TtcRecord] = Field(min_length=1)
+
+
+class FpgaMetricRecord(BaseModel):
+    seq: int
+    t: float
+    stage: str
+    latency_us: float
+    throughput_mbps: float
+
+
+class FpgaMetricBatchCreate(BaseModel):
+    batch_id: UUID
+    records: list[FpgaMetricRecord] = Field(min_length=1)
+
+
+class FrameRecord(BaseModel):
+    seq: int
+    t: float
+    frame_path: str | None = None
+    blob_ref: str
+    width: int
+    height: int
+    exposure_ms: float | None = None
+
+
+class FrameBatchCreate(BaseModel):
+    batch_id: UUID
+    records: list[FrameRecord] = Field(min_length=1)
+
+
+class PoseOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    run_id: int
+    t: float
+    x: float
+    y: float
+    z: float
+    qw: float
+    qx: float
+    qy: float
+    qz: float
+    cov_json: dict | None
+
+
+class ImuOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    run_id: int
+    t: float
+    ax: float
+    ay: float
+    az: float
+    gx: float
+    gy: float
+    gz: float
+
+
+class FrameOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    run_id: int
+    t: float
+    frame_path: str | None
+    blob_ref: str
+    width: int
+    height: int
+    exposure_ms: float | None
+
+
+class TtcOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    run_id: int
+    t: float
+    object_id: str
+    ttc_seconds: float
+    bbox_json: dict | None
+
+
+class FpgaMetricOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    run_id: int
+    t: float
+    stage: str
+    latency_us: float
+    throughput_mbps: float

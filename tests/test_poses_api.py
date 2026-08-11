@@ -83,3 +83,33 @@ async def test_empty_records_batch_returns_422(client):
 
     response = await client.post(f"/runs/{run_id}/poses", json=batch)
     assert response.status_code == 422
+
+
+async def _post_pose_batch(client, run_id: int, batch_id: str, records: list[dict]) -> None:
+    await client.post(f"/runs/{run_id}/poses", json={"batch_id": batch_id, "records": records})
+
+
+@pytest.mark.asyncio
+async def test_get_poses_range_query_filters_by_t(client):
+    run_id = await _create_run(client)
+    records = [{"seq": i, "t": float(i), "x": 0.0, "y": 0.0, "z": 0.0, "qw": 1.0, "qx": 0.0, "qy": 0.0, "qz": 0.0} for i in range(5)]
+    await _post_pose_batch(client, run_id, str(uuid.uuid4()), records)
+    response = await client.get(f"/runs/{run_id}/poses", params={"t_start": 1.0, "t_end": 3.0})
+    assert response.status_code == 200
+    assert [row["t"] for row in response.json()] == [1.0, 2.0, 3.0]
+
+
+@pytest.mark.asyncio
+async def test_get_poses_without_bounds_returns_all(client):
+    run_id = await _create_run(client)
+    records = [{"seq": i, "t": float(i), "x": 0.0, "y": 0.0, "z": 0.0, "qw": 1.0, "qx": 0.0, "qy": 0.0, "qz": 0.0} for i in range(3)]
+    await _post_pose_batch(client, run_id, str(uuid.uuid4()), records)
+    response = await client.get(f"/runs/{run_id}/poses")
+    assert response.status_code == 200
+    assert len(response.json()) == 3
+
+
+@pytest.mark.asyncio
+async def test_get_poses_for_unknown_run_returns_404(client):
+    response = await client.get("/runs/999999/poses")
+    assert response.status_code == 404
