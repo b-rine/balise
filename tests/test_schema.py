@@ -20,22 +20,25 @@ async def test_all_tables_exist():
 
 
 @pytest.mark.asyncio
-async def test_ingest_batches_primary_key_is_batch_id():
+async def test_ingest_batches_primary_key_is_composite():
     engine = create_async_engine(settings.database_url)
     async with engine.connect() as conn:
         pk_cols = await conn.run_sync(
-            lambda c: inspect(c).get_pk_constraint("ingest_batches")["constrained_columns"]
+            lambda c: set(inspect(c).get_pk_constraint("ingest_batches")["constrained_columns"])
         )
     await engine.dispose()
-    assert pk_cols == ["batch_id"]
+    assert pk_cols == {"run_id", "stream", "batch_id"}
 
 
 @pytest.mark.asyncio
-async def test_poses_primary_key_includes_received_at():
+@pytest.mark.parametrize(
+    "table", ["poses", "imu_samples", "frame_meta", "ttc_estimates", "fpga_metrics"]
+)
+async def test_stream_table_primary_key_includes_received_at(table):
     engine = create_async_engine(settings.database_url)
     async with engine.connect() as conn:
         pk_cols = await conn.run_sync(
-            lambda c: set(inspect(c).get_pk_constraint("poses")["constrained_columns"])
+            lambda c: set(inspect(c).get_pk_constraint(table)["constrained_columns"])
         )
     await engine.dispose()
     assert pk_cols == {"id", "received_at"}

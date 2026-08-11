@@ -20,7 +20,7 @@ async def ingest_poses(
     gate = (
         pg_insert(IngestBatch)
         .values(batch_id=payload.batch_id, run_id=run_id, stream="poses")
-        .on_conflict_do_nothing(index_elements=["batch_id"])
+        .on_conflict_do_nothing(index_elements=["run_id", "stream", "batch_id"])
         .returning(IngestBatch.batch_id)
     )
     result = await session.execute(gate)

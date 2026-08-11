@@ -26,3 +26,20 @@ async def test_runs_and_ingest_batches_are_not_hypertables():
     names = await _hypertable_names()
     assert "runs" not in names
     assert "ingest_batches" not in names
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("table", sorted(STREAM_TABLES))
+async def test_stream_table_partitions_on_received_at(table):
+    engine = create_async_engine(settings.database_url)
+    async with engine.connect() as conn:
+        result = await conn.execute(
+            text(
+                "SELECT column_name FROM timescaledb_information.dimensions "
+                "WHERE hypertable_name = :table"
+            ),
+            {"table": table},
+        )
+        column_names = [row[0] for row in result]
+    await engine.dispose()
+    assert column_names == ["received_at"]

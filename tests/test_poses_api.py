@@ -52,5 +52,34 @@ async def test_retrying_same_batch_id_inserts_zero_additional_rows(client, db_se
 
 @pytest.mark.asyncio
 async def test_pose_batch_for_unknown_run_returns_404(client):
-    response = await client.post(f"/runs/999999/poses", json=_pose_batch(str(uuid.uuid4())))
+    response = await client.post("/runs/999999/poses", json=_pose_batch(str(uuid.uuid4())))
     assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_same_batch_id_different_run_is_not_treated_as_duplicate(client, db_session):
+    run_id_a = await _create_run(client)
+    run_id_b = await _create_run(client)
+    shared_batch_id = str(uuid.uuid4())
+
+    first = await client.post(f"/runs/{run_id_a}/poses", json=_pose_batch(shared_batch_id))
+    second = await client.post(f"/runs/{run_id_b}/poses", json=_pose_batch(shared_batch_id))
+
+    assert first.status_code == 202
+    assert first.json()["status"] == "accepted"
+    assert second.status_code == 202
+    assert second.json()["status"] == "accepted"
+
+    count_a = await db_session.scalar(select(func.count()).select_from(Pose).where(Pose.run_id == run_id_a))
+    count_b = await db_session.scalar(select(func.count()).select_from(Pose).where(Pose.run_id == run_id_b))
+    assert count_a == 2
+    assert count_b == 2
+
+
+@pytest.mark.asyncio
+async def test_empty_records_batch_returns_422(client):
+    run_id = await _create_run(client)
+    batch = {"batch_id": str(uuid.uuid4()), "records": []}
+
+    response = await client.post(f"/runs/{run_id}/poses", json=batch)
+    assert response.status_code == 422

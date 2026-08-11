@@ -17,7 +17,7 @@ async def test_patch_run_sets_ended_at(client):
     create_response = await client.post("/runs", json={"platform": "jetson-orin", "source_type": "real"})
     run_id = create_response.json()["id"]
 
-    patch_response = await client.patch(f"/runs/{run_id}", json={"ended_at": "2026-08-10T12:00:00Z"})
+    patch_response = await client.patch(f"/runs/{run_id}", json={"mark_ended": True})
     assert patch_response.status_code == 200
     assert patch_response.json()["ended_at"] is not None
 

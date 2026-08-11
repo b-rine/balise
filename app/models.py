@@ -27,17 +27,21 @@ class Run(Base):
 class IngestBatch(Base):
     """Idempotency ledger: one row per accepted ingest batch.
 
-    An ordinary (non-hypertable) table, so a plain UNIQUE(batch_id) works —
-    see BALISE_OVERVIEW.md Component 3 for why the stream tables below
-    can't carry this constraint themselves once they're hypertables.
+    An ordinary (non-hypertable) table, so a plain composite
+    PRIMARY KEY (run_id, stream, batch_id) works — see BALISE_OVERVIEW.md
+    Component 3 for why the stream tables below can't carry this constraint
+    themselves once they're hypertables, and why batch_id alone isn't a safe
+    conflict target across runs/streams.
     """
 
     __tablename__ = "ingest_batches"
 
-    batch_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    batch_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     run_id: Mapped[int] = mapped_column(ForeignKey("runs.id"), nullable=False)
     stream: Mapped[str] = mapped_column(String, nullable=False)
     received_at: Mapped[datetime] = mapped_column(sa.TIMESTAMP(timezone=True), server_default=sa.func.now())
+
+    __table_args__ = (PrimaryKeyConstraint("run_id", "stream", "batch_id"),)
 
 
 class Pose(Base):

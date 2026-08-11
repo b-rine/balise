@@ -42,10 +42,11 @@ def upgrade() -> None:
 
     op.create_table(
         "ingest_batches",
-        sa.Column("batch_id", UUID(as_uuid=True), primary_key=True),
+        sa.Column("batch_id", UUID(as_uuid=True), nullable=False),
         sa.Column("run_id", sa.Integer(), sa.ForeignKey("runs.id"), nullable=False),
         sa.Column("stream", sa.String(), nullable=False),
         sa.Column("received_at", sa.TIMESTAMP(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.PrimaryKeyConstraint("run_id", "stream", "batch_id"),
     )
 
     op.create_table(

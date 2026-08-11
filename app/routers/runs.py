@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
@@ -22,8 +23,11 @@ async def update_run(run_id: int, payload: RunUpdate, session: AsyncSession = De
     run = await session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    update_data = payload.model_dump(exclude_unset=True, exclude={"mark_ended"})
+    for field, value in update_data.items():
         setattr(run, field, value)
+    if payload.mark_ended:
+        run.ended_at = func.now()
     await session.commit()
     await session.refresh(run)
     return run

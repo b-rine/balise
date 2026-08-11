@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class RunCreate(BaseModel):
@@ -13,7 +13,7 @@ class RunCreate(BaseModel):
 
 
 class RunUpdate(BaseModel):
-    ended_at: datetime | None = None
+    mark_ended: bool = False
     ground_truth_end_pose_json: dict | None = None
 
 
@@ -45,4 +45,4 @@ class PoseRecord(BaseModel):
 
 class PoseBatchCreate(BaseModel):
     batch_id: UUID
-    records: list[PoseRecord]
+    records: list[PoseRecord] = Field(min_length=1)

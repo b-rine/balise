@@ -26,7 +26,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    raise NotImplementedError(
-        "TimescaleDB has no built-in un-hypertable operation. "
-        "To downgrade, drop and recreate the plain tables via 0001's downgrade/upgrade instead."
-    )
+    # Nothing to undo here: Alembic always runs this downgrade() before 0001's
+    # when downgrading past this revision, and 0001's downgrade() already does
+    # DROP TABLE for each stream table. DROP TABLE works fine on a hypertable
+    # and also removes its Timescale metadata (chunks, dimensions, etc.), so
+    # there's no separate "un-hypertable" step needed.
+    pass
