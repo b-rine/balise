@@ -9,17 +9,18 @@ dependencies = [
     "asyncpg>=0.30",
     "alembic>=1.13",
     "pydantic-settings>=2.6",
+    "httpx>=0.27",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.3", "pytest-asyncio>=1.0", "httpx>=0.27"]
+dev = ["pytest>=8.3", "pytest-asyncio>=1.0"]
 
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["app", "app.routers"]
+packages = ["app", "app.routers", "balise_client"]
 
 [tool.pytest.ini_options]
 addopts = "--strict-config"
