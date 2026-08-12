@@ -38,6 +38,12 @@ def test_compute_drift_none_without_poses():
     assert note == "not computed (no poses recorded for this run)"
 
 
+def test_compute_drift_none_with_malformed_ground_truth():
+    drift, note = compute_drift({"x": 1.0, "y": 2.0}, (0.0, 0.0, 0.0))
+    assert drift is None
+    assert note == "not computed (ground truth is malformed)"
+
+
 def test_compute_drift_computes_euclidean_distance():
     drift, note = compute_drift({"x": 0.0, "y": 0.0, "z": 0.0}, (3.0, 4.0, 0.0))
     assert drift == pytest.approx(5.0)

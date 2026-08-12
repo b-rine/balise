@@ -30,9 +30,12 @@ def compute_drift(
         return None, "not computed (no ground truth declared)"
     if last_pose is None:
         return None, "not computed (no poses recorded for this run)"
-    dx = last_pose[0] - ground_truth_end_pose["x"]
-    dy = last_pose[1] - ground_truth_end_pose["y"]
-    dz = last_pose[2] - ground_truth_end_pose["z"]
+    try:
+        dx = last_pose[0] - ground_truth_end_pose["x"]
+        dy = last_pose[1] - ground_truth_end_pose["y"]
+        dz = last_pose[2] - ground_truth_end_pose["z"]
+    except (KeyError, TypeError):
+        return None, "not computed (ground truth is malformed)"
     return math.sqrt(dx**2 + dy**2 + dz**2), None
 
 

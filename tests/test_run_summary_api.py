@@ -1,6 +1,9 @@
 import uuid
 
 import pytest
+from sqlalchemy import update
+
+from app.models import Run
 
 
 async def _create_run(client, **overrides) -> dict:
@@ -90,6 +93,41 @@ async def test_summary_drift_not_computed_without_poses(client):
     body = response.json()
     assert body["drift_meters"] is None
     assert body["drift_note"] == "not computed (no poses recorded for this run)"
+
+
+@pytest.mark.asyncio
+async def test_summary_drift_not_computed_with_stored_malformed_ground_truth(client, db_session):
+    run = await _create_run(client)
+    run_id = run["id"]
+    await client.post(
+        f"/runs/{run_id}/poses",
+        json={
+            "batch_id": str(uuid.uuid4()),
+            "records": [
+                {
+                    "seq": 0,
+                    "t": 0.0,
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0,
+                    "qw": 1.0,
+                    "qx": 0.0,
+                    "qy": 0.0,
+                    "qz": 0.0,
+                }
+            ],
+        },
+    )
+    await db_session.execute(
+        update(Run).where(Run.id == run_id).values(ground_truth_end_pose_json={"x": 1.0})
+    )
+    await db_session.commit()
+
+    response = await client.get(f"/runs/{run_id}/summary")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["drift_meters"] is None
+    assert body["drift_note"] == "not computed (ground truth is malformed)"
 
 
 @pytest.mark.asyncio
