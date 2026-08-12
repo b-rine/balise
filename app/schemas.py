@@ -12,9 +12,25 @@ class RunCreate(BaseModel):
     git_commit: str | None = None
 
 
+class GroundTruthEndPose(BaseModel):
+    x: float
+    y: float
+    z: float
+
+
+class RunSummaryOut(BaseModel):
+    run_id: int
+    duration_seconds: float | None
+    sample_counts: dict[str, int]
+    mean_hz: dict[str, float | None]
+    path_length_m: float
+    drift_meters: float | None
+    drift_note: str | None
+
+
 class RunUpdate(BaseModel):
     mark_ended: bool = False
-    ground_truth_end_pose_json: dict | None = None
+    ground_truth_end_pose_json: GroundTruthEndPose | None = None
 
 
 class RunOut(BaseModel):

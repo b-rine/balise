@@ -4,7 +4,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.models import Run
-from app.schemas import RunCreate, RunOut, RunUpdate
+from app.schemas import RunCreate, RunOut, RunSummaryOut, RunUpdate
+from app.summary import build_run_summary
 
 router = APIRouter()
 
@@ -49,3 +50,11 @@ async def list_runs(
         query = query.where(Run.id > after)
     result = await session.execute(query.order_by(Run.id))
     return list(result.scalars().all())
+
+
+@router.get("/runs/{run_id}/summary", response_model=RunSummaryOut)
+async def get_run_summary(run_id: int, session: AsyncSession = Depends(get_session)) -> RunSummaryOut:
+    run = await session.get(Run, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    return await build_run_summary(session, run)
