@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
@@ -31,3 +31,21 @@ async def update_run(run_id: int, payload: RunUpdate, session: AsyncSession = De
     await session.commit()
     await session.refresh(run)
     return run
+
+
+@router.get("/runs", response_model=list[RunOut])
+async def list_runs(
+    platform: str | None = None,
+    source_type: str | None = None,
+    after: int | None = None,
+    session: AsyncSession = Depends(get_session),
+) -> list[Run]:
+    query = select(Run)
+    if platform is not None:
+        query = query.where(Run.platform == platform)
+    if source_type is not None:
+        query = query.where(Run.source_type == source_type)
+    if after is not None:
+        query = query.where(Run.id > after)
+    result = await session.execute(query.order_by(Run.id))
+    return list(result.scalars().all())
