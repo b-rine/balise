@@ -15,5 +15,16 @@ services:
       timeout: 5s
       retries: 5
 
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+asyncpg://balise:balise@db:5432/balise
+      API_KEY: ${API_KEY:-balise-dev-key}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   balise_pg_data:
