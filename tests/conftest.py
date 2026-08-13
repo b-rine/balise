@@ -22,6 +22,15 @@ async def clean_tables():
 @pytest_asyncio.fixture
 async def client():
     transport = ASGITransport(app=app)
+    async with AsyncClient(
+        transport=transport, base_url="http://test", headers={"X-API-Key": settings.api_key}
+    ) as ac:
+        yield ac
+
+
+@pytest_asyncio.fixture
+async def unauthenticated_client():
+    transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         yield ac
 

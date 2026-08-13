@@ -1,5 +1,6 @@
 import pytest
 
+from app.config import settings
 from balise_client.client import IngestClient
 
 
@@ -13,7 +14,7 @@ async def test_record_pose_flushes_to_the_real_server(client, live_server_base_u
     run_id = await _create_run(client)
 
     ingest_client = IngestClient(
-        run_id=run_id, base_url=live_server_base_url,
+        run_id=run_id, base_url=live_server_base_url, api_key=settings.api_key,
         buffer_path=str(tmp_path / "buffer.sqlite"), flush_interval_s=0.05,
     )
     ingest_client.start()
@@ -31,7 +32,7 @@ async def test_record_imu_flushes_to_the_real_server(client, live_server_base_ur
     run_id = await _create_run(client)
 
     ingest_client = IngestClient(
-        run_id=run_id, base_url=live_server_base_url,
+        run_id=run_id, base_url=live_server_base_url, api_key=settings.api_key,
         buffer_path=str(tmp_path / "buffer.sqlite"), flush_interval_s=0.05,
     )
     ingest_client.start()
@@ -48,7 +49,7 @@ async def test_record_ttc_flushes_to_the_real_server(client, live_server_base_ur
     run_id = await _create_run(client)
 
     ingest_client = IngestClient(
-        run_id=run_id, base_url=live_server_base_url,
+        run_id=run_id, base_url=live_server_base_url, api_key=settings.api_key,
         buffer_path=str(tmp_path / "buffer.sqlite"), flush_interval_s=0.05,
     )
     ingest_client.start()
@@ -66,7 +67,7 @@ async def test_record_fpga_metric_flushes_to_the_real_server(client, live_server
     run_id = await _create_run(client)
 
     ingest_client = IngestClient(
-        run_id=run_id, base_url=live_server_base_url,
+        run_id=run_id, base_url=live_server_base_url, api_key=settings.api_key,
         buffer_path=str(tmp_path / "buffer.sqlite"), flush_interval_s=0.05,
     )
     ingest_client.start()
@@ -84,7 +85,7 @@ async def test_record_frame_flushes_to_the_real_server(client, live_server_base_
     run_id = await _create_run(client)
 
     ingest_client = IngestClient(
-        run_id=run_id, base_url=live_server_base_url,
+        run_id=run_id, base_url=live_server_base_url, api_key=settings.api_key,
         buffer_path=str(tmp_path / "buffer.sqlite"), flush_interval_s=0.05,
     )
     ingest_client.start()
@@ -102,7 +103,7 @@ async def test_size_threshold_sends_without_waiting_for_the_timer(client, live_s
     run_id = await _create_run(client)
 
     ingest_client = IngestClient(
-        run_id=run_id, base_url=live_server_base_url,
+        run_id=run_id, base_url=live_server_base_url, api_key=settings.api_key,
         buffer_path=str(tmp_path / "buffer.sqlite"),
         batch_size=2, flush_interval_s=60.0,
     )

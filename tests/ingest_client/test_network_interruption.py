@@ -3,6 +3,7 @@ import asyncio
 import httpx
 import pytest
 
+from app.config import settings
 from balise_client.buffer import SqliteBatchBuffer
 from balise_client.client import IngestClient
 
@@ -33,7 +34,12 @@ async def test_buffered_records_flush_with_no_gaps_or_duplicates_after_network_r
     run_id = await _create_run(client)
 
     flaky_transport = FlakyTransport(httpx.HTTPTransport(), fail_first_n=3)
-    http_client = httpx.Client(transport=flaky_transport, base_url=live_server_base_url, timeout=5.0)
+    http_client = httpx.Client(
+        transport=flaky_transport,
+        base_url=live_server_base_url,
+        timeout=5.0,
+        headers={"X-API-Key": settings.api_key},
+    )
 
     ingest_client = IngestClient(
         run_id=run_id,
@@ -72,7 +78,12 @@ async def test_a_failed_batch_keeps_its_original_batch_id_on_retry(
     buffer_path = str(tmp_path / "buffer.sqlite")
 
     always_fails = FlakyTransport(httpx.HTTPTransport(), fail_first_n=10_000)
-    http_client = httpx.Client(transport=always_fails, base_url=live_server_base_url, timeout=5.0)
+    http_client = httpx.Client(
+        transport=always_fails,
+        base_url=live_server_base_url,
+        timeout=5.0,
+        headers={"X-API-Key": settings.api_key},
+    )
 
     ingest_client = IngestClient(
         run_id=run_id,

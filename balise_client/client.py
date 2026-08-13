@@ -17,6 +17,7 @@ class IngestClient:
         run_id: int,
         base_url: str | None = None,
         http_client: httpx.Client | None = None,
+        api_key: str | None = None,
         buffer_path: str = "balise_buffer.sqlite",
         batch_size: int = 200,
         flush_interval_s: float = 1.0,
@@ -24,7 +25,8 @@ class IngestClient:
         if http_client is None:
             if base_url is None:
                 raise ValueError("Provide either base_url or http_client")
-            http_client = httpx.Client(base_url=base_url, timeout=5.0)
+            headers = {"X-API-Key": api_key} if api_key is not None else {}
+            http_client = httpx.Client(base_url=base_url, timeout=5.0, headers=headers)
         self._http_client = http_client
         self._run_id = run_id
         self._batch_size = batch_size
