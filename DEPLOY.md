@@ -23,9 +23,10 @@ Log out and back in for the group change to take effect.
 git clone <this repo's URL> balise
 cd balise
 echo "API_KEY=$(openssl rand -hex 32)" > .env
+echo "SESSION_SECRET=$(openssl rand -hex 32)" >> .env
 ```
 
-Do **not** deploy with the `balise-dev-key` default — that default exists only so local development and tests don't require a `.env` file.
+Do **not** deploy with the `balise-dev-key`/`balise-dev-session-secret` defaults — they exist only so local development and tests don't require a `.env` file. `SESSION_SECRET` signs the web UI's login cookie; a known secret lets anyone forge a valid session.
 
 ## 4. Start it
 
@@ -67,4 +68,4 @@ client = IngestClient(
 
 ## Firewall note
 
-Port 8000 is open to the internet once this is running — the only protection is the API key. That's an accepted v1 tradeoff (see `BALISE_OVERVIEW.md`'s Non-Goals: single API key, not multi-tenant auth, "this is your own data, not a shared service"). Putting this behind a reverse proxy with TLS is a reasonable future improvement, not required for v1.
+Port 8000 is open to the internet once this is running — the only protection is the API key. That's an accepted v1 tradeoff (see `BALISE_OVERVIEW.md`'s Non-Goals: single API key, not multi-tenant auth, "this is your own data, not a shared service"). Putting this behind a reverse proxy with TLS is a reasonable future improvement, not required for v1 — once that exists, also set `SESSION_HTTPS_ONLY=true` so the web UI's login cookie is never sent over plain HTTP.
