@@ -18,7 +18,7 @@ class IngestClient:
         base_url: str | None = None,
         http_client: httpx.Client | None = None,
         api_key: str | None = None,
-        buffer_path: str = "balise_buffer.sqlite",
+        buffer_path: str | None = None,
         batch_size: int = 200,
         flush_interval_s: float = 1.0,
     ) -> None:
@@ -31,7 +31,7 @@ class IngestClient:
         self._run_id = run_id
         self._batch_size = batch_size
         self._flush_interval_s = flush_interval_s
-        self._buffer = SqliteBatchBuffer(buffer_path)
+        self._buffer = SqliteBatchBuffer(buffer_path or f"balise_buffer_run{run_id}.sqlite")
         self._pending_records: dict[str, list[dict]] = {stream: [] for stream in STREAM_NAMES}
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
@@ -48,6 +48,11 @@ class IngestClient:
         self._wake_event.set()
         if self._flush_thread is not None:
             self._flush_thread.join(timeout=timeout)
+            if self._flush_thread.is_alive():
+                # Flush thread is still mid-request; closing the buffer out from under it
+                # would crash it on its next sqlite call. Leave the buffer open and let the
+                # thread (daemon) finish or die with the process instead.
+                return
         self._send_pending()
         self._buffer.close()
 
@@ -128,8 +133,10 @@ class IngestClient:
         while not self._stop_event.is_set():
             self._stage_all_streams()
             self._send_pending()
-            self._wake_event.clear()
+            # Clear only after waiting, so a wake set while we were staging/sending
+            # (e.g. a batch-size trigger) is observed instead of wiped before we check it.
             self._wake_event.wait(self._flush_interval_s)
+            self._wake_event.clear()
 
     def _send_pending(self) -> None:
         for batch_id, run_id, stream, records in self._buffer.pending():

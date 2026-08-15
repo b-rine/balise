@@ -5,3 +5,5 @@ __pycache__/
 .superpowers/
 balise.egg-info/
 .claude/worktrees/
+.pytest_cache/
+.claude/
