@@ -39,6 +39,14 @@ uvicorn app.main:app --reload
 
 `GET http://localhost:8000/health` should return `{"status":"ok"}` with no API key. Every other route requires an `X-API-Key` header matching `API_KEY` in `.env` (see `.env.example`; defaults to `balise-dev-key` for local dev only).
 
+## Web UI
+
+A read-only browser UI lives at `http://localhost:8000/ui/login` — log in with the API key to browse runs and view a trajectory chart per run. Session-cookie auth, separate from the API's `X-API-Key` header.
+
+## Grafana
+
+`docker compose up -d grafana` starts a Grafana instance at `http://localhost:3000` (default login `admin`/`admin`), pre-provisioned with a read-only datasource and a "Balise Overview" dashboard (runs over time, pose trajectory, sample rates, TTC timeline).
+
 ## Running the tests
 
 ```bash
