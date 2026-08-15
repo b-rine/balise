@@ -18,14 +18,8 @@ _ROLE = "balise_ro"
 
 def upgrade() -> None:
     password = os.environ.get("GRAFANA_DB_PASSWORD", "balise-grafana-ro")
-    # CREATE ROLE is a DDL/utility statement -- Postgres's extended query
-    # protocol (what asyncpg uses under the hood) doesn't accept a bound
-    # parameter ($1) in the PASSWORD position; sa.text(...).bindparams(...)
-    # produces exactly that and fails with "syntax error at or near $1"
-    # (confirmed by actually running this migration during this plan's
-    # review). The password must be a literal in the SQL text instead, with
-    # embedded single quotes doubled -- the standard SQL-literal escape --
-    # since there's no parameterized-statement mechanism available here.
+    # CREATE ROLE can't take a bound parameter for PASSWORD (asyncpg's
+    # extended protocol rejects it); escape and inline it instead.
     password_literal = password.replace("'", "''")
     op.execute(f"CREATE ROLE {_ROLE} WITH LOGIN PASSWORD '{password_literal}'")
     op.execute(f"GRANT CONNECT ON DATABASE balise TO {_ROLE}")

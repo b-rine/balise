@@ -37,18 +37,11 @@ async def unauthenticated_client():
 
 @pytest_asyncio.fixture
 async def ui_client():
-    """An httpx AsyncClient that has already completed the /ui/login flow --
-    its cookie jar carries a real session cookie, same as a logged-in
-    browser. Use `unauthenticated_client` directly instead for tests that
-    need to exercise the logged-out path itself."""
+    """An AsyncClient with a real logged-in session cookie already set."""
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         login = await ac.post("/ui/login", data={"api_key": settings.api_key})
-        assert login.status_code == 303 and "session" in login.cookies, (
-            f"ui_client fixture's own login failed (status={login.status_code}); "
-            "every test using this fixture would otherwise fail downstream with a "
-            "confusing redirect instead of this clear signal"
-        )
+        assert login.status_code == 303 and "session" in login.cookies, "fixture login failed"
         yield ac
 
 

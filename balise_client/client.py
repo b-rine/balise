@@ -49,9 +49,7 @@ class IngestClient:
         if self._flush_thread is not None:
             self._flush_thread.join(timeout=timeout)
             if self._flush_thread.is_alive():
-                # Flush thread is still mid-request; closing the buffer out from under it
-                # would crash it on its next sqlite call. Leave the buffer open and let the
-                # thread (daemon) finish or die with the process instead.
+                # still mid-request; closing the buffer now would crash it
                 return
         self._send_pending()
         self._buffer.close()
@@ -133,8 +131,7 @@ class IngestClient:
         while not self._stop_event.is_set():
             self._stage_all_streams()
             self._send_pending()
-            # Clear only after waiting, so a wake set while we were staging/sending
-            # (e.g. a batch-size trigger) is observed instead of wiped before we check it.
+            # clear after waiting, not before, so a wake during send isn't missed
             self._wake_event.wait(self._flush_interval_s)
             self._wake_event.clear()
 

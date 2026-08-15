@@ -40,9 +40,7 @@ async def fetch_runs(
     source_type: str | None = None,
     after: int | None = None,
 ) -> list[Run]:
-    """Shared query logic behind GET /runs -- also used by the UI's
-    GET /ui/runs (app/routers/ui.py) so run listing/filtering isn't
-    duplicated between the JSON API and the HTML views."""
+    """Shared with GET /ui/runs so filtering logic isn't duplicated."""
     query = select(Run)
     if platform is not None:
         query = query.where(Run.platform == platform)
