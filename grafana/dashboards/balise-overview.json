@@ -1,0 +1,87 @@
+{
+  "title": "Balise Overview",
+  "uid": "balise-overview",
+  "editable": false,
+  "timezone": "browser",
+  "time": { "from": "now-30d", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "run_id",
+        "type": "query",
+        "datasource": { "type": "postgres", "uid": "${DS_BALISE}" },
+        "query": "SELECT id AS __value, id::text || ' (' || platform || ', ' || source_type || ')' AS __text FROM runs ORDER BY id DESC",
+        "refresh": 2,
+        "sort": 0
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Runs Started Per Day",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "datasource": { "type": "postgres", "uid": "${DS_BALISE}" },
+      "targets": [
+        {
+          "rawSql": "SELECT $__timeGroup(started_at, '1d') AS time, count(*) AS runs FROM runs WHERE $__timeFilter(started_at) GROUP BY 1 ORDER BY 1",
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Runs by Platform / Source Type",
+      "type": "table",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "postgres", "uid": "${DS_BALISE}" },
+      "targets": [
+        {
+          "rawSql": "SELECT platform, source_type, count(*) AS runs FROM runs GROUP BY 1, 2 ORDER BY 3 DESC",
+          "format": "table"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Pose Trajectory (x vs y) — Run $run_id",
+      "type": "xychart",
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 8 },
+      "datasource": { "type": "postgres", "uid": "${DS_BALISE}" },
+      "targets": [
+        {
+          "rawSql": "SELECT x, y FROM poses WHERE run_id = $run_id ORDER BY t",
+          "format": "table"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Sample Counts / Mean Hz — Run $run_id",
+      "type": "table",
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 8 },
+      "datasource": { "type": "postgres", "uid": "${DS_BALISE}" },
+      "targets": [
+        {
+          "rawSql": "SELECT 'poses' AS stream, count(*) AS samples, count(*) / NULLIF(max(t) - min(t), 0) AS mean_hz FROM poses WHERE run_id = $run_id UNION ALL SELECT 'imu', count(*), count(*) / NULLIF(max(t) - min(t), 0) FROM imu_samples WHERE run_id = $run_id UNION ALL SELECT 'frames', count(*), count(*) / NULLIF(max(t) - min(t), 0) FROM frame_meta WHERE run_id = $run_id UNION ALL SELECT 'ttc', count(*), count(*) / NULLIF(max(t) - min(t), 0) FROM ttc_estimates WHERE run_id = $run_id UNION ALL SELECT 'fpga_metrics', count(*), count(*) / NULLIF(max(t) - min(t), 0) FROM fpga_metrics WHERE run_id = $run_id",
+          "format": "table"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "TTC Timeline — Run $run_id",
+      "type": "trend",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 17 },
+      "datasource": { "type": "postgres", "uid": "${DS_BALISE}" },
+      "fieldConfig": { "defaults": { "custom": { "xField": "t" } }, "overrides": [] },
+      "targets": [
+        {
+          "rawSql": "SELECT t, ttc_seconds, object_id FROM ttc_estimates WHERE run_id = $run_id ORDER BY t",
+          "format": "table"
+        }
+      ]
+    }
+  ]
+}
