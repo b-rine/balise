@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %} - Login{% endblock %}
+{% block content %}
+<h1>Log in</h1>
+{% if error %}<p class="error">Invalid API key.</p>{% endif %}
+<form method="post" action="/ui/login">
+  <input type="password" name="api_key" placeholder="API key" autofocus>
+  <button type="submit">Log in</button>
+</form>
+{% endblock %}

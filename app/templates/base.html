@@ -1,0 +1,28 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Balise{% block title %}{% endblock %}</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+  <script src="https://unpkg.com/htmx.org@2"></script>
+  <style>
+    body { font-family: sans-serif; margin: 2rem; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border: 1px solid #ccc; padding: 0.4rem 0.8rem; text-align: left; }
+    nav { margin-bottom: 1.5rem; }
+    nav a { margin-right: 1rem; }
+    .error { color: #b00020; }
+  </style>
+</head>
+<body>
+  <nav>
+    <a href="/ui/runs">Runs</a>
+    {% if authenticated %}
+    <form method="post" action="/ui/logout" style="display:inline">
+      <button type="submit">Log out</button>
+    </form>
+    {% endif %}
+  </nav>
+  {% block content %}{% endblock %}
+</body>
+</html>
