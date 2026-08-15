@@ -34,13 +34,15 @@ async def update_run(run_id: int, payload: RunUpdate, session: AsyncSession = De
     return run
 
 
-@router.get("/runs", response_model=list[RunOut])
-async def list_runs(
+async def fetch_runs(
+    session: AsyncSession,
     platform: str | None = None,
     source_type: str | None = None,
     after: int | None = None,
-    session: AsyncSession = Depends(get_session),
 ) -> list[Run]:
+    """Shared query logic behind GET /runs -- also used by the UI's
+    GET /ui/runs (app/routers/ui.py) so run listing/filtering isn't
+    duplicated between the JSON API and the HTML views."""
     query = select(Run)
     if platform is not None:
         query = query.where(Run.platform == platform)
@@ -50,6 +52,16 @@ async def list_runs(
         query = query.where(Run.id > after)
     result = await session.execute(query.order_by(Run.id))
     return list(result.scalars().all())
+
+
+@router.get("/runs", response_model=list[RunOut])
+async def list_runs(
+    platform: str | None = None,
+    source_type: str | None = None,
+    after: int | None = None,
+    session: AsyncSession = Depends(get_session),
+) -> list[Run]:
+    return await fetch_runs(session, platform, source_type, after)
 
 
 @router.get("/runs/{run_id}/summary", response_model=RunSummaryOut)

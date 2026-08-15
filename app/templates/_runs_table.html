@@ -1,0 +1,18 @@
+<table>
+  <thead>
+    <tr><th>ID</th><th>Platform</th><th>Source</th><th>Started</th><th>Ended</th></tr>
+  </thead>
+  <tbody>
+    {% for run in runs %}
+    <tr>
+      <td><a href="/ui/runs/{{ run.id }}">{{ run.id }}</a></td>
+      <td>{{ run.platform }}</td>
+      <td>{{ run.source_type }}</td>
+      <td>{{ run.started_at }}</td>
+      <td>{{ run.ended_at or "(in progress)" }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="5">No runs found.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
