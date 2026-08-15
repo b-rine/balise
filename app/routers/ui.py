@@ -25,6 +25,7 @@ async def login_form(request: Request, error: str | None = None) -> HTMLResponse
 
 @router.post("/login")
 async def login_submit(request: Request, api_key: str = Form(...)) -> RedirectResponse:
+    request.session.clear()
     if secrets.compare_digest(api_key, settings.api_key):
         request.session["authenticated"] = True
         return RedirectResponse(url="/ui/runs", status_code=303)
