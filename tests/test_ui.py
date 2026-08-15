@@ -1,5 +1,7 @@
 import pytest
 
+from app.config import settings
+
 
 @pytest.mark.asyncio
 async def test_login_page_renders_without_auth(unauthenticated_client):
@@ -17,7 +19,7 @@ async def test_unauthenticated_access_redirects_to_login(unauthenticated_client)
 
 @pytest.mark.asyncio
 async def test_login_with_correct_key_sets_session_and_redirects(unauthenticated_client):
-    response = await unauthenticated_client.post("/ui/login", data={"api_key": "balise-dev-key"})
+    response = await unauthenticated_client.post("/ui/login", data={"api_key": settings.api_key})
     assert response.status_code == 303
     assert response.headers["location"] == "/ui/runs"
     assert "session" in response.cookies
@@ -34,6 +36,22 @@ async def test_login_with_wrong_key_redirects_back_without_session(unauthenticat
     # still redirect, not just the login response itself lacking a cookie
     protected = await unauthenticated_client.get("/ui/runs")
     assert protected.status_code == 303
+
+
+@pytest.mark.asyncio
+async def test_failed_relogin_clears_existing_session(ui_client):
+    response = await ui_client.post("/ui/login", data={"api_key": "wrong-key"})
+    assert response.status_code == 303
+
+    protected = await ui_client.get("/ui/runs")
+    assert protected.status_code == 303
+
+
+@pytest.mark.asyncio
+async def test_htmx_request_gets_hx_redirect_header_not_303(unauthenticated_client):
+    response = await unauthenticated_client.get("/ui/runs", headers={"HX-Request": "true"})
+    assert response.status_code == 200
+    assert response.headers["HX-Redirect"] == "/ui/login"
 
 
 @pytest.mark.asyncio
