@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %} - Run {{ run.id }}{% endblock %}
+{% block content %}
+<h1>Run {{ run.id }}</h1>
+<table>
+  <tr><th>Platform</th><td>{{ run.platform }}</td></tr>
+  <tr><th>Source type</th><td>{{ run.source_type }}</td></tr>
+  <tr><th>Started</th><td>{{ run.started_at }}</td></tr>
+  <tr><th>Ended</th><td>{{ run.ended_at or "(in progress)" }}</td></tr>
+  <tr><th>Duration (s)</th><td>{{ summary.duration_seconds }}</td></tr>
+  <tr><th>Path length (m)</th><td>{{ "%.2f"|format(summary.path_length_m) }}</td></tr>
+  <tr><th>Drift (m)</th><td>{{ summary.drift_meters if summary.drift_meters is not none else summary.drift_note }}</td></tr>
+</table>
+
+<h2>Sample counts / mean Hz</h2>
+<table>
+  <thead><tr><th>Stream</th><th>Samples</th><th>Mean Hz</th></tr></thead>
+  <tbody>
+    {% for stream, count in summary.sample_counts.items() %}
+    <tr>
+      <td>{{ stream }}</td>
+      <td>{{ count }}</td>
+      <td>{{ "%.2f"|format(summary.mean_hz[stream]) if summary.mean_hz[stream] is not none else "-" }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<h2>Pose Trajectory (x vs y)</h2>
+<canvas id="trajectory-chart" width="600" height="400"></canvas>
+
+<script>
+  const poseData = {{ poses | tojson }};
+  new Chart(document.getElementById("trajectory-chart"), {
+    type: "scatter",
+    data: {
+      datasets: [{
+        label: "Run {{ run.id }} trajectory",
+        data: poseData.map(p => ({x: p.x, y: p.y})),
+        showLine: true,
+        pointRadius: 1,
+      }]
+    },
+    options: {
+      scales: {
+        x: { title: { display: true, text: "x (m)" } },
+        y: { title: { display: true, text: "y (m)" } }
+      }
+    }
+  });
+</script>
+{% endblock %}
