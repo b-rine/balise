@@ -1,0 +1,17 @@
+apiVersion: 1
+
+datasources:
+  - name: Balise (TimescaleDB)
+    type: postgres
+    access: proxy
+    url: db:5432
+    database: balise
+    user: balise_ro
+    isDefault: true
+    editable: false
+    jsonData:
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: true
+    secureJsonData:
+      password: $GRAFANA_DB_PASSWORD

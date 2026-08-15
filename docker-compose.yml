@@ -20,8 +20,24 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://balise:balise@db:5432/balise
       API_KEY: ${API_KEY:-balise-dev-key}
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-balise-grafana-ro}
     ports:
       - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  grafana:
+    image: grafana/grafana:latest
+    environment:
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-balise-grafana-ro}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
     depends_on:
       db:
         condition: service_healthy
