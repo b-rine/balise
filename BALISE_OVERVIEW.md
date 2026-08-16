@@ -6,6 +6,14 @@ Balise ingests every sensor/pose/estimator stream your robot platform produces �
 
 No GPU needed. This is storage, API, and edge-reliability engineering — the same "data and orchestration layer" muscle Entrepôt/Forge were built to demonstrate, just applied to real sensor data instead of a synthetic domain.
 
+## Status (as of 2026-08-15)
+
+Phases 1–5 are done, plus both stretch goals (Grafana dashboard, web UI). Open items:
+- **Component 7 (frame/blob storage) is not actually implemented.** `blob_ref` is accepted end-to-end (schema, API, `balise_client.record_frame()`) but nothing uploads bytes to DigitalOcean Spaces — callers just hand in a string. The upload responsibility described in Component 7 still needs a real implementation in the ingest client.
+- **Phase 6 checkpoint 23** (confirm Mirage's `source_type=sim` runs work against the live endpoints with no changes) is unblocked now that Mirage Phase A exists, but hasn't been explicitly re-verified since.
+- **Phase 6 checkpoint 24** (Étiquette resolving `blob_ref` from Spaces) is blocked on both the gap above and Étiquette not existing yet.
+- **Real deployment** (`DEPLOY.md`) is written but has not been run against an actual droplet yet.
+
 ## Why This Matters
 
 Perception-infra teams at AV/drone companies build exactly this: a flight-data-recorder-as-a-service that every other system depends on for both live debugging and after-the-fact analysis. The engineering content isn't the schema — it's handling the two failure modes that make telemetry systems hard in practice: **clock skew between the edge device and the server**, and **network drops in the field**. Both get designed for explicitly below, not discovered later.
