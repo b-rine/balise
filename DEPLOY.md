@@ -69,3 +69,40 @@ client = IngestClient(
 ## Firewall note
 
 Port 8000 is open to the internet once this is running — the only protection is the API key. That's an accepted v1 tradeoff (see `BALISE_OVERVIEW.md`'s Non-Goals: single API key, not multi-tenant auth, "this is your own data, not a shared service"). Putting this behind a reverse proxy with TLS is a reasonable future improvement, not required for v1 — once that exists, also set `SESSION_HTTPS_ONLY=true` so the web UI's login cookie is never sent over plain HTTP.
+
+## MANUAL: verify blob durability across a deploy
+
+This smoke test requires real DigitalOcean Spaces credentials and is **not runnable by the automated suite**. Moto verifies the S3 protocol, but it does not exercise the real endpoint configuration, credential signing, TLS, or addressing mode.
+
+1. Create a DigitalOcean Space (bucket), with versioning or object lock enabled where available. Give the application credentials `PutObject` and `GetObject` access but not `DeleteObject` access.
+2. Set `BLOB_BACKEND=s3`, `BLOB_SPOOL_ROOT=/var/lib/balise/spool`, and all five `BLOB_S3_*` values from `.env.example` in the deployment's `.env` file.
+3. Upload a test blob and retain its reference:
+
+   ```bash
+   printf 'balise blob durability smoke test\n' > /tmp/balise-blob-smoke
+   digest=$(sha256sum /tmp/balise-blob-smoke | cut -d' ' -f1)
+   blob_ref="sha256:${digest}"
+   curl --fail --request PUT \
+     --header "X-API-Key: <the API key from .env>" \
+     --header "Content-Type: application/octet-stream" \
+     --data-binary @/tmp/balise-blob-smoke \
+     "http://localhost:8000/blobs/${blob_ref}"
+   ```
+
+4. Rebuild and replace the application container:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+5. Retrieve the same reference and verify it byte-for-byte:
+
+   ```bash
+   curl --fail \
+     --header "X-API-Key: <the API key from .env>" \
+     --output /tmp/balise-blob-smoke-retrieved \
+     "http://localhost:8000/blobs/${blob_ref}"
+   cmp /tmp/balise-blob-smoke /tmp/balise-blob-smoke-retrieved
+   ```
+
+This matters because it is the only check that proves a `blob_ref` still resolves across a deploy—the durability guarantee Étiquette's reproducibility depends on. It cannot be automated here because the suite has no real Spaces account or credentials and must not create paid cloud resources or retain deployment secrets.

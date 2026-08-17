@@ -21,11 +21,23 @@ services:
       DATABASE_URL: postgresql+asyncpg://balise:balise@db:5432/balise
       API_KEY: ${API_KEY:-balise-dev-key}
       GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-balise-grafana-ro}
+      BLOB_BACKEND: ${BLOB_BACKEND:-s3}
+      BLOB_SPOOL_ROOT: /var/lib/balise/spool
+      BLOB_LOCAL_ROOT: /var/lib/balise/blobs
+      BLOB_S3_ENDPOINT_URL: ${BLOB_S3_ENDPOINT_URL:-}
+      BLOB_S3_BUCKET: ${BLOB_S3_BUCKET:-}
+      BLOB_S3_REGION: ${BLOB_S3_REGION:-}
+      BLOB_S3_ACCESS_KEY_ID: ${BLOB_S3_ACCESS_KEY_ID:-}
+      BLOB_S3_SECRET_ACCESS_KEY: ${BLOB_S3_SECRET_ACCESS_KEY:-}
+      MAX_BLOB_BYTES: ${MAX_BLOB_BYTES:-33554432}
     ports:
       - "8000:8000"
     depends_on:
       db:
         condition: service_healthy
+    volumes:
+      - balise_blob_spool:/var/lib/balise/spool
+      - balise_blob_data:/var/lib/balise/blobs
 
   grafana:
     image: grafana/grafana:latest
@@ -44,3 +56,5 @@ services:
 
 volumes:
   balise_pg_data:
+  balise_blob_spool:
+  balise_blob_data:
