@@ -44,6 +44,17 @@ class IngestBatch(Base):
     __table_args__ = (PrimaryKeyConstraint("run_id", "stream", "batch_id"),)
 
 
+class Blob(Base):
+    __tablename__ = "blobs"
+
+    blob_ref: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    size_bytes: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    content_type: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    uploaded_at: Mapped[datetime] = mapped_column(
+        sa.TIMESTAMP(timezone=True), server_default=sa.func.now(), nullable=False
+    )
+
+
 class Pose(Base):
     """`id` + `received_at` form a composite primary key because TimescaleDB
     requires unique/primary-key constraints on a hypertable to include the

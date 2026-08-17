@@ -12,7 +12,7 @@ from app.main import app as fastapi_app
 
 
 @pytest.fixture
-def live_server_base_url():
+def live_server_base_url(tmp_path):
     engine = create_async_engine(settings.database_url, poolclass=NullPool)
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
@@ -24,6 +24,10 @@ def live_server_base_url():
     config = uvicorn.Config(fastapi_app, host="127.0.0.1", port=0, log_level="warning")
     server = uvicorn.Server(config)
     server.install_signal_handlers = lambda: None
+
+    settings.blob_backend = "local"
+    settings.blob_spool_root = tmp_path / "spool"
+    settings.blob_local_root = tmp_path / "blobs"
 
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()

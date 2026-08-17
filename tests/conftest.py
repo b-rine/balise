@@ -1,3 +1,6 @@
+import sys
+
+import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
@@ -6,7 +9,30 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.config import settings
 from app.main import app
 
-TABLES = ["ingest_batches", "poses", "imu_samples", "frame_meta", "ttc_estimates", "fpga_metrics", "runs"]
+TABLES = ["ingest_batches", "poses", "imu_samples", "frame_meta", "ttc_estimates", "fpga_metrics", "blobs", "runs"]
+
+
+@pytest.fixture(autouse=True)
+def isolated_blob_storage(tmp_path, monkeypatch):
+    spool_root = tmp_path / "spool"
+    local_root = tmp_path / "blobs"
+    monkeypatch.setattr(settings, "blob_backend", "local")
+    monkeypatch.setattr(settings, "blob_spool_root", spool_root)
+    monkeypatch.setattr(settings, "blob_local_root", local_root)
+
+    get_blob_store = None
+    blobs_module = sys.modules.get("app.blobs")
+    if blobs_module is not None:
+        get_blob_store = getattr(blobs_module, "get_blob_store", None)
+    if get_blob_store is not None and hasattr(get_blob_store, "cache_clear"):
+        get_blob_store.cache_clear()
+
+    yield
+
+    blobs_module = sys.modules.get("app.blobs")
+    get_blob_store = getattr(blobs_module, "get_blob_store", None) if blobs_module else None
+    if get_blob_store is not None and hasattr(get_blob_store, "cache_clear"):
+        get_blob_store.cache_clear()
 
 
 @pytest_asyncio.fixture(autouse=True)
