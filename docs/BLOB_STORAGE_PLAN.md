@@ -1,5 +1,19 @@
 # Implementation Plan — Frame Blob Storage
 
+## Status
+
+Steps 1–7 are implemented:
+
+1. Schema, blob configuration, startup validation, and test fixtures — `d713ad4`
+2. Blob-store protocol and local filesystem backend — `43de0be`
+3. Blob upload, retrieval, and HEAD routes — `9f3ba6f`
+4. Frame-ingest validation requiring uploaded blob refs — `44a465e`
+5. Client blob upload and permanent-failure handling — `c4b1350`
+6. S3 backend, deployment wiring, and backend/deployment tests — `db93805`
+7. Documentation updates — implemented in the working tree
+
+The one outstanding item is the manual real-DigitalOcean-Spaces smoke test documented in `DEPLOY.md`; automated S3 coverage uses moto and does not verify real Spaces infrastructure.
+
 > Revision 6, reviewed build-ready. Revisions 1-5 were each reviewed against the code
 > and found not build-ready; the substantive corrections are recorded in the changelog
 > at the end, so the reasoning that produced each wrong version stays on the record.

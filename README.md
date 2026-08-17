@@ -8,13 +8,16 @@ Full design rationale: [`BALISE_OVERVIEW.md`](./BALISE_OVERVIEW.md).
 
 ```
 Jetson ingest client (balise_client.IngestClient)
-     │  buffers to local SQLite if the network is down
+     │  upload_blob(bytes) computes sha256 and PUTs /blobs/{blob_ref}
+     │  then record_frame(...) queues metadata referencing that blob
+     │  metadata batches buffer to local SQLite if delivery fails
      ▼
 POST /runs/{id}/{stream}   (batched, idempotent via batch_id + seq)
      │
      ▼
-Balise API ──► Postgres/TimescaleDB
-     │              t = monotonic offset from runs.started_at
+Balise API ─┬─► Postgres/TimescaleDB (metadata)
+            └─► blob store (frame bytes)
+     │          t = monotonic offset from runs.started_at
      ▼
 GET /runs/{id}/{stream}?t_start=&t_end=      (per-run range queries)
 GET /{stream}?filter=&run_id=&after=          (cross-run queries)
@@ -79,6 +82,10 @@ GET  /runs/{id}/frames?t_start=&t_end=
 GET  /runs/{id}/ttc?t_start=&t_end=
 GET  /runs/{id}/fpga_metrics?t_start=&t_end=
 GET  /ttc?ttc_seconds_lt=&run_id=&after=     # cross-run filter
+
+PUT  /blobs/{blob_ref}               # 204; 400 digest mismatch; 413 too large; 422 malformed ref
+GET  /blobs/{blob_ref}               # 200; 404 if missing; 422 malformed ref
+HEAD /blobs/{blob_ref}               # 200; 404 if missing; 422 malformed ref
 
 GET  /health                         # no API key required
 ```

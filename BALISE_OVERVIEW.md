@@ -6,12 +6,12 @@ Balise ingests every sensor/pose/estimator stream your robot platform produces �
 
 No GPU needed. This is storage, API, and edge-reliability engineering — the same "data and orchestration layer" muscle Entrepôt/Forge were built to demonstrate, just applied to real sensor data instead of a synthetic domain.
 
-## Status (as of 2026-08-15)
+## Status (as of 2026-08-17)
 
-Phases 1–5 are done, plus both stretch goals (Grafana dashboard, web UI). Open items:
-- **Component 7 (frame/blob storage) is not actually implemented.** `blob_ref` is accepted end-to-end (schema, API, `balise_client.record_frame()`) but nothing uploads bytes to DigitalOcean Spaces — callers just hand in a string. The upload responsibility described in Component 7 still needs a real implementation in the ingest client.
+Phases 1–5 are done, plus Component 7 and both stretch goals (Grafana dashboard, web UI). Open items:
+- **The real-Spaces durability smoke test is still manual and outstanding.** The S3-compatible backend is designed for DigitalOcean Spaces and unit-tested against moto, but that does not verify a real Spaces endpoint, credentials, signing, TLS, addressing mode, or survival across a real deploy. The manual check is documented in `DEPLOY.md`.
 - **Phase 6 checkpoint 23** (confirm Mirage's `source_type=sim` runs work against the live endpoints with no changes) is unblocked now that Mirage Phase A exists, but hasn't been explicitly re-verified since.
-- **Phase 6 checkpoint 24** (Étiquette resolving `blob_ref` from Spaces) is blocked on both the gap above and Étiquette not existing yet.
+- **Phase 6 checkpoint 24** (Étiquette resolving `blob_ref` through Balise) remains outstanding because Étiquette does not exist yet.
 - **Real deployment** (`DEPLOY.md`) is written but has not been run against an actual droplet yet.
 
 ## Why This Matters
@@ -39,13 +39,17 @@ Postgres + TimescaleDB extension. Pragmatic choice — you already know SQL, and
 Hypertables must partition on a column that increases monotonically across the *whole table*, not per run — `t` fails this: it resets to ~0 at the start of every run, so partitioning on it would pile every run's rows into the same early chunks forever instead of always writing to the newest chunk, which is the property that makes hypertables worth using. Each stream table gets a `received_at timestamptz not null default now()` column, set at insert time, and that's the hypertable partitioning column. `t` stays a plain indexed column (composite index on `(run_id, t)`) for the per-run `t_start`/`t_end` range queries in Component 6 — chunking and query filtering are solving two different problems here and shouldn't share a column.
 
 ### 5. Ingest Client (runs on the Jetson)
-A Python library that batches records on a timer/size threshold and POSTs them. Critically, it **buffers to local disk (SQLite is fine) when the network is down**, and flushes the backlog once connectivity returns, rather than dropping data. A Jetson doing perception testing outside your apartment's wifi range will drop connectivity — design for that from the start rather than treating it as an edge case. The local buffer must persist each record's already-assigned `batch_id` and `seq` and resend them unchanged on flush — it must never regenerate them. If a retry after a client crash/restart reassigns a fresh `batch_id` to already-buffered data, the Component 3 idempotency check never fires (it's keyed on the original `batch_id`), and the "no-op retry" guarantee silently becomes a duplicate-row bug instead.
+A Python library that batches records on a timer/size threshold and POSTs them. It buffers metadata batches to local SQLite when delivery fails and flushes the backlog once connectivity returns. Blob bytes are different: `upload_blob(data, content_type)` synchronously hashes and uploads them, then returns the resulting `blob_ref`; byte uploads are not buffered. `record_frame()` accepts that ref, rejects anything outside the exact `sha256:<64 lowercase hex>` format immediately, and queues syntactically valid metadata. It cannot itself prove that a syntactically valid ref was uploaded. If the server later rejects such a frame batch because its blob is missing, the client's permanent-4xx handling marks that SQLite batch blocked rather than retrying it forever. Thus a frame whose bytes were never uploaded may enter the local metadata queue, but it cannot become a server-side frame record.
 
 ### 6. Query API
 Range queries per run (`t_start`/`t_end`), plus cross-run filtered queries — the thing that actually answers "show me every frame across all runs where TTC dropped below 2 seconds," which a per-run-only API can't do. Cross-run and run-listing endpoints paginate via `after`, an opaque cursor on the table's primary key (`id`) — not on `t`, since `t` is only meaningful within a single run and isn't comparable across runs with different `started_at` values.
 
 ### 7. Frame Storage
-`frame_meta` carries a `blob_ref` pointing at object storage (DigitalOcean Spaces), not just a local Jetson file path — Étiquette runs on a different machine and needs to fetch the actual bytes. The ingest client is responsible for uploading frame bytes to Spaces *before or alongside* sending the metadata row; write this dependency down now so it isn't discovered later when Étiquette comes up empty trying to read a path that only ever existed on the Jetson's own disk. `frame_path` in the schema below is the original on-Jetson path, kept for local debugging only — no off-device consumer should ever read it. `blob_ref` is the only frame location any other service may rely on.
+Balise stores and serves the frame bytes named by `frame_meta.blob_ref`; `frame_path` remains only the original on-Jetson path for local debugging. A ref has the exact form `sha256:<64 lowercase hex>`. The upload route validates that shape, streams the request body through SHA-256, and rejects a digest mismatch before publishing it. Because the storage key is the digest of its contents, the identity invariant is structural: the same ref always names the same bytes.
+
+That identity property is not a durability or authorization guarantee. The code does not prevent an operator, bucket credential, buggy backend, or future path from deleting or replacing an object. Retention is an operational invariant: application IAM should omit `DeleteObject`, and bucket versioning or object lock should be enabled where available. This deployment property is designed and unit-tested with moto only; it has not been verified against real Spaces, and `DEPLOY.md` records the outstanding manual smoke test.
+
+The client uploads bytes first and then records metadata using the returned ref. Server ingest enforces the dependency: a new frame batch is checked against the `blobs` table and rejected as a whole with `422` if any named ref has not already been uploaded. Consumers retrieve bytes through Balise rather than using the Jetson-local `frame_path` or direct object-storage credentials.
 
 ### 8. Run Summary
 Descriptive stats (duration, per-stream sample counts, mean Hz, estimated path length from poses) can always be computed. **Drift specifically cannot be computed without ground truth** — for monocular VIO with no stereo/LiDAR reference, the only ground truth available is a deliberately-designed test (e.g. a loop-closure run where you walk out and back to the same physical start point). `runs` carries an optional `ground_truth_end_pose_json` field; drift is computed only when a run declares one, and the summary should say "not computed (no ground truth declared)" rather than silently reporting a meaningless zero or omitting the field with no explanation.
@@ -83,9 +87,13 @@ PATCH /runs/{id}                    # mark ended_at, optionally set ground_truth
 
 POST /runs/{id}/poses               # {batch_id, records: [{seq, t, x, y, z, qw, qx, qy, qz, cov_json}, ...]}
 POST /runs/{id}/imu                 # same batch shape, IMU fields
-POST /runs/{id}/frames              # same batch shape, frame fields (blob_ref must already exist in Spaces)
+POST /runs/{id}/frames              # same batch shape; each blob_ref must already be uploaded to Balise
 POST /runs/{id}/ttc                 # same batch shape, TTC fields
 POST /runs/{id}/fpga_metrics        # same batch shape, FPGA fields
+
+PUT  /blobs/{blob_ref}              # 204; 400 digest mismatch; 413 too large; 422 malformed ref
+GET  /blobs/{blob_ref}              # 200; 404 when missing; 422 malformed ref
+HEAD /blobs/{blob_ref}              # 200; 404 when missing; 422 malformed ref
 
 GET  /runs/{id}/poses?t_start=&t_end=
 GET  /runs/{id}/imu?t_start=&t_end=
@@ -102,13 +110,16 @@ GET  /health
 
 ```
 Jetson ingest client
-     │  buffers to local SQLite if network is down
+     │  upload_blob(bytes) computes sha256 and PUTs /blobs/{blob_ref}
+     │  then record_frame(...) queues metadata referring to that blob
+     │  metadata batches buffer to local SQLite if delivery fails
      ▼
 POST /runs/{id}/{stream}   (batched, idempotent via batch_id + seq)
      │
      ▼
-Balise API ──► Postgres/TimescaleDB
-     │              t = monotonic offset from runs.started_at
+Balise API ─┬─► Postgres/TimescaleDB (metadata)
+            └─► blob store (frame bytes)
+     │          t = monotonic offset from runs.started_at
      ▼
 GET /runs/{id}/{stream}?t_start=&t_end=      (per-run range queries)
 GET /{stream}?filter=&run_id=&after=          (cross-run queries)
