@@ -110,7 +110,7 @@ class FrameRecord(BaseModel):
     seq: int
     t: float
     frame_path: str | None = None
-    blob_ref: str
+    blob_ref: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
     width: int
     height: int
     exposure_ms: float | None = None

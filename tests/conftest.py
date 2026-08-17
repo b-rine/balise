@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
@@ -13,12 +14,15 @@ TABLES = ["ingest_batches", "poses", "imu_samples", "frame_meta", "ttc_estimates
 
 
 @pytest.fixture(autouse=True)
-def isolated_blob_storage(tmp_path, monkeypatch):
+def isolated_blob_storage(tmp_path, monkeypatch, request):
     spool_root = tmp_path / "spool"
     local_root = tmp_path / "blobs"
     monkeypatch.setattr(settings, "blob_backend", "local")
     monkeypatch.setattr(settings, "blob_spool_root", spool_root)
     monkeypatch.setattr(settings, "blob_local_root", local_root)
+    manages_spool_root = request.node.path.name != "test_blobs_api.py"
+    if manages_spool_root:
+        spool_root.mkdir(parents=True)
 
     get_blob_store = None
     blobs_module = sys.modules.get("app.blobs")
@@ -26,8 +30,10 @@ def isolated_blob_storage(tmp_path, monkeypatch):
         get_blob_store = getattr(blobs_module, "get_blob_store", None)
     if get_blob_store is not None and hasattr(get_blob_store, "cache_clear"):
         get_blob_store.cache_clear()
-
     yield
+
+    if manages_spool_root:
+        assert list(Path(settings.blob_spool_root).glob("spool-*")) == []
 
     blobs_module = sys.modules.get("app.blobs")
     get_blob_store = getattr(blobs_module, "get_blob_store", None) if blobs_module else None

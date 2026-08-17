@@ -1,3 +1,6 @@
+import hashlib
+
+import httpx
 import pytest
 
 from app.config import settings
@@ -83,19 +86,28 @@ async def test_record_fpga_metric_flushes_to_the_real_server(client, live_server
 @pytest.mark.asyncio
 async def test_record_frame_flushes_to_the_real_server(client, live_server_base_url, tmp_path):
     run_id = await _create_run(client)
+    body = b"live server frame"
+    blob_ref = f"sha256:{hashlib.sha256(body).hexdigest()}"
+    async with httpx.AsyncClient(
+        base_url=live_server_base_url, headers={"X-API-Key": settings.api_key}
+    ) as live_client:
+        upload = await live_client.put(
+            f"/blobs/{blob_ref}", content=body, headers={"Content-Type": "image/jpeg"}
+        )
+    assert upload.status_code == 204
 
     ingest_client = IngestClient(
         run_id=run_id, base_url=live_server_base_url, api_key=settings.api_key,
         buffer_path=str(tmp_path / "buffer.sqlite"), flush_interval_s=0.05,
     )
     ingest_client.start()
-    ingest_client.record_frame(t=0.0, blob_ref="frames/run-1/000000.jpg", width=1920, height=1080)
+    ingest_client.record_frame(t=0.0, blob_ref=blob_ref, width=1920, height=1080)
     ingest_client.stop(timeout=5.0)
 
     response = await client.get(f"/runs/{run_id}/frames")
     body = response.json()
     assert len(body) == 1
-    assert body[0]["blob_ref"] == "frames/run-1/000000.jpg"
+    assert body[0]["blob_ref"] == blob_ref
 
 
 @pytest.mark.asyncio

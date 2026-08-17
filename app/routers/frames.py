@@ -1,10 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import any_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.ingest import claim_batch
-from app.models import FrameMeta, Run
+from app.models import Blob, FrameMeta, Run
 from app.schemas import FrameBatchCreate, FrameOut
 
 router = APIRouter()
@@ -18,13 +18,27 @@ async def ingest_frames(
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
     accepted = await claim_batch(session, run_id, payload.batch_id, "frames")
-    if accepted:
-        session.add_all(
-            FrameMeta(run_id=run_id, batch_id=payload.batch_id, **record.model_dump())
-            for record in payload.records
+    if not accepted:
+        return {"status": "duplicate"}
+
+    blob_refs = {record.blob_ref for record in payload.records}
+    result = await session.execute(
+        select(Blob.blob_ref).where(Blob.blob_ref == any_(list(blob_refs)))
+    )
+    existing_blob_refs = set(result.scalars())
+    missing_blob_refs = sorted(blob_refs - existing_blob_refs)
+    if missing_blob_refs:
+        raise HTTPException(
+            status_code=422,
+            detail={"missing_blob_refs": missing_blob_refs},
         )
+
+    session.add_all(
+        FrameMeta(run_id=run_id, batch_id=payload.batch_id, **record.model_dump())
+        for record in payload.records
+    )
     await session.commit()
-    return {"status": "accepted" if accepted else "duplicate"}
+    return {"status": "accepted"}
 
 
 @router.get("/runs/{run_id}/frames", response_model=list[FrameOut])
