@@ -81,7 +81,9 @@ Declaring the store's methods `async` is not by itself an implementable design, 
 This plan avoids that bridge entirely by splitting responsibilities at a temp file:
 
 - **The router** consumes `Request.stream()`, writes chunks to a temporary file, hashes incrementally, and counts bytes against the cap (D9). It owns streaming, hashing, and the size limit.
-- **The store** takes a finished temp-file path and publishes it: `put_from_path(tmp_path, blob_ref, content_type)`, plus `get_stream(blob_ref)`, `exists(blob_ref)`, `stat(blob_ref)`.
+- **The store** takes a finished temp-file path and publishes it: `put_from_path(tmp_path, blob_ref, content_type)`, plus `get_stream(blob_ref)`, `exists(blob_ref)`, and `stat(blob_ref)` returning **size only** (or `None` when absent).
+
+  `stat` deliberately does NOT return `content_type`, and the store does not persist one. The `blobs` row owns the media type (D12) and `GET` reads it from there with an octet-stream fallback (D11), so a store-level copy would be a redundant third consistency surface. For `LocalBlobStore` it would also mean a sidecar file written AFTER the object's atomic `os.replace` — a non-atomic second write whose loss to a crash leaves an object whose `stat` raises rather than degrades, which is exactly the graceful-crash-state behavior D10 requires. `put_from_path` still takes `content_type` because S3 sets it as object metadata for free at upload; `LocalBlobStore` ignores it.
 
   `get_stream` returns an **async iterator of `bytes`** in both backends, so the router can hand it straight to `StreamingResponse` without a per-backend branch. `LocalBlobStore` reads the file in chunks via `asyncio.to_thread`. `S3BlobStore` wraps boto3's synchronous `StreamingBody`, offloading each blocking `read(chunk_size)` through `asyncio.to_thread` and closing the body in a `finally` — an un-closed `StreamingBody` leaks its connection back into the pool unusable. Chunk size 64 KiB for both. Note that `httpx.ASGITransport` buffers the entire response body, so the ASGI suite can assert correctness but cannot prove streaming or backpressure; that is what the deployment smoke test is for.
 
