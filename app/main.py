@@ -10,7 +10,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app.auth import require_api_key
 from app.config import settings
-from app.routers import fpga_metrics, frames, imu, poses, runs, ttc, ui
+from app.routers import blobs, fpga_metrics, frames, imu, poses, runs, ttc, ui
 from app.ui_auth import NotAuthenticated
 
 
@@ -73,6 +73,7 @@ app.include_router(imu.router, dependencies=[Depends(require_api_key)])
 app.include_router(ttc.router, dependencies=[Depends(require_api_key)])
 app.include_router(fpga_metrics.router, dependencies=[Depends(require_api_key)])
 app.include_router(frames.router, dependencies=[Depends(require_api_key)])
+app.include_router(blobs.router, dependencies=[Depends(require_api_key)])
 app.include_router(ui.router)
 
 
