@@ -1,12 +1,15 @@
+import hashlib
+import re
 import threading
 import uuid
 
 import httpx
 
 from balise_client.buffer import SqliteBatchBuffer
-from balise_client.transport import TransportError, post_batch
+from balise_client.transport import PermanentTransportError, TransportError, post_batch
 
 STREAM_NAMES = ("poses", "imu", "ttc", "fpga_metrics", "frames")
+SHA256_BLOB_REF_PATTERN = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 class IngestClient:
@@ -94,6 +97,8 @@ class IngestClient:
         frame_path: str | None = None,
         exposure_ms: float | None = None,
     ) -> None:
+        if SHA256_BLOB_REF_PATTERN.fullmatch(blob_ref) is None:
+            raise ValueError("blob_ref must be sha256 followed by 64 lowercase hex characters")
         self._record(
             "frames",
             {
@@ -105,6 +110,17 @@ class IngestClient:
                 "exposure_ms": exposure_ms,
             },
         )
+
+    def upload_blob(self, data: bytes, content_type: str) -> str:
+        blob_ref = f"sha256:{hashlib.sha256(data).hexdigest()}"
+        try:
+            response = self._http_client.put(
+                f"/blobs/{blob_ref}", content=data, headers={"Content-Type": content_type}
+            )
+            response.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise TransportError(str(exc)) from exc
+        return blob_ref
 
     def _record(self, stream: str, fields: dict) -> None:
         with self._lock:
@@ -139,6 +155,9 @@ class IngestClient:
         for batch_id, run_id, stream, records in self._buffer.pending():
             try:
                 post_batch(self._http_client, run_id, stream, batch_id, records)
+            except PermanentTransportError as exc:
+                self._buffer.mark_blocked(uuid.UUID(batch_id), str(exc))
+                continue
             except TransportError:
                 continue
             self._buffer.mark_sent(uuid.UUID(batch_id))

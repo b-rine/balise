@@ -1,3 +1,5 @@
+import json
+import sqlite3
 import uuid
 
 from balise_client.buffer import SqliteBatchBuffer
@@ -56,3 +58,55 @@ def test_pending_is_ordered_by_insertion_order(tmp_path):
 
     assert [row[0] for row in pending] == [str(first_id), str(second_id)]
     buffer.close()
+
+
+def test_open_upgrades_old_schema_without_losing_pending_batches(tmp_path):
+    db_path = tmp_path / "old-buffer.sqlite"
+    batch_id = uuid.uuid4()
+    records = [{"seq": 0, "t": 0.0}]
+    connection = sqlite3.connect(db_path)
+    connection.execute(
+        """
+        CREATE TABLE pending_batches (
+            batch_id TEXT PRIMARY KEY,
+            run_id INTEGER NOT NULL,
+            stream TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+    connection.execute(
+        "INSERT INTO pending_batches (batch_id, run_id, stream, payload_json) VALUES (?, ?, ?, ?)",
+        (str(batch_id), 1, "poses", json.dumps(records)),
+    )
+    connection.commit()
+    connection.close()
+
+    buffer = SqliteBatchBuffer(db_path)
+
+    inspector = sqlite3.connect(db_path)
+    columns = {row[1] for row in inspector.execute("PRAGMA table_info(pending_batches)")}
+    status, last_error = inspector.execute(
+        "SELECT status, last_error FROM pending_batches WHERE batch_id = ?", (str(batch_id),)
+    ).fetchone()
+    inspector.close()
+    assert {"status", "last_error"} <= columns
+    assert status == "pending"
+    assert last_error is None
+    assert buffer.pending() == [(str(batch_id), 1, "poses", records)]
+    buffer.close()
+
+    fresh_path = tmp_path / "fresh-buffer.sqlite"
+    fresh = SqliteBatchBuffer(fresh_path)
+    fresh_batch_id = uuid.uuid4()
+    fresh.enqueue(fresh_batch_id, run_id=2, stream="imu", records=records)
+    assert fresh.pending() == [(str(fresh_batch_id), 2, "imu", records)]
+    fresh.close()
+
+    fresh_inspector = sqlite3.connect(fresh_path)
+    fresh_columns = {
+        row[1] for row in fresh_inspector.execute("PRAGMA table_info(pending_batches)")
+    }
+    fresh_inspector.close()
+    assert {"status", "last_error"} <= fresh_columns

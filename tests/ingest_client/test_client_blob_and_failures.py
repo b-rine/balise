@@ -1,0 +1,97 @@
+import hashlib
+import sqlite3
+
+import httpx
+import pytest
+
+from balise_client.client import IngestClient
+
+
+def test_upload_blob_returns_ref_that_head_confirms_exists(tmp_path):
+    stored: dict[str, bytes] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        blob_ref = request.url.path.removeprefix("/blobs/")
+        if request.method == "PUT":
+            stored[blob_ref] = request.content
+            assert request.headers["Content-Type"] == "image/jpeg"
+            return httpx.Response(204)
+        if request.method == "HEAD":
+            return httpx.Response(200 if blob_ref in stored else 404)
+        return httpx.Response(405)
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://test")
+    client = IngestClient(run_id=1, http_client=http_client, buffer_path=str(tmp_path / "buffer.sqlite"))
+    data = b"frame bytes"
+
+    blob_ref = client.upload_blob(data, "image/jpeg")
+
+    assert blob_ref == f"sha256:{hashlib.sha256(data).hexdigest()}"
+    assert http_client.head(f"/blobs/{blob_ref}").status_code == 200
+    client._buffer.close()
+
+
+def test_permanent_422_blocks_batch_and_does_not_retry(tmp_path):
+    request_count = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal request_count
+        request_count += 1
+        return httpx.Response(422, text="missing blob")
+
+    db_path = tmp_path / "buffer.sqlite"
+    http_client = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://test")
+    client = IngestClient(run_id=1, http_client=http_client, buffer_path=str(db_path), batch_size=1)
+    client.record_pose(t=0.0, x=0.0, y=0.0, z=0.0, qw=1.0, qx=0.0, qy=0.0, qz=0.0)
+
+    client._send_pending()
+    client._send_pending()
+
+    assert request_count == 1
+    connection = sqlite3.connect(db_path)
+    status, last_error = connection.execute(
+        "SELECT status, last_error FROM pending_batches"
+    ).fetchone()
+    connection.close()
+    assert status == "blocked"
+    assert "missing blob" in last_error
+    assert client._buffer.pending() == []
+    client._buffer.close()
+
+
+def test_503_batch_is_retried(tmp_path):
+    request_count = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal request_count
+        request_count += 1
+        if request_count == 1:
+            return httpx.Response(503, text="try later")
+        return httpx.Response(202)
+
+    db_path = tmp_path / "buffer.sqlite"
+    http_client = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://test")
+    client = IngestClient(run_id=1, http_client=http_client, buffer_path=str(db_path), batch_size=1)
+    client.record_pose(t=0.0, x=0.0, y=0.0, z=0.0, qw=1.0, qx=0.0, qy=0.0, qz=0.0)
+
+    client._send_pending()
+    assert len(client._buffer.pending()) == 1
+    client._send_pending()
+
+    assert request_count == 2
+    assert client._buffer.pending() == []
+    client._buffer.close()
+
+
+def test_record_frame_rejects_malformed_blob_ref_without_buffering(tmp_path):
+    http_client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(202)))
+    client = IngestClient(
+        run_id=1, http_client=http_client, buffer_path=str(tmp_path / "buffer.sqlite"), batch_size=1
+    )
+
+    with pytest.raises(ValueError):
+        client.record_frame(t=0.0, blob_ref="frames/legacy.jpg", width=1920, height=1080)
+
+    assert client._pending_records["frames"] == []
+    assert client._buffer.pending() == []
+    client._buffer.close()
