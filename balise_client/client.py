@@ -6,7 +6,12 @@ import uuid
 import httpx
 
 from balise_client.buffer import SqliteBatchBuffer
-from balise_client.transport import PermanentTransportError, TransportError, post_batch
+from balise_client.transport import (
+    PermanentTransportError,
+    TransportError,
+    error_for_status,
+    post_batch,
+)
 
 STREAM_NAMES = ("poses", "imu", "ttc", "fpga_metrics", "frames")
 SHA256_BLOB_REF_PATTERN = re.compile(r"sha256:[0-9a-f]{64}")
@@ -117,9 +122,10 @@ class IngestClient:
             response = self._http_client.put(
                 f"/blobs/{blob_ref}", content=data, headers={"Content-Type": content_type}
             )
-            response.raise_for_status()
         except httpx.HTTPError as exc:
             raise TransportError(str(exc)) from exc
+        if response.status_code >= 400:
+            raise error_for_status(response.status_code, response.text)
         return blob_ref
 
     def _record(self, stream: str, fields: dict) -> None:

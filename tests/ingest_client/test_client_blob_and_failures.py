@@ -5,6 +5,7 @@ import httpx
 import pytest
 
 from balise_client.client import IngestClient
+from balise_client.transport import PermanentTransportError, TransportError
 
 
 def test_upload_blob_returns_ref_that_head_confirms_exists(tmp_path):
@@ -28,6 +29,26 @@ def test_upload_blob_returns_ref_that_head_confirms_exists(tmp_path):
 
     assert blob_ref == f"sha256:{hashlib.sha256(data).hexdigest()}"
     assert http_client.head(f"/blobs/{blob_ref}").status_code == 200
+    client._buffer.close()
+
+
+@pytest.mark.parametrize(
+    ("status_code", "expected"),
+    [(413, PermanentTransportError), (422, PermanentTransportError), (503, TransportError)],
+)
+def test_upload_blob_classifies_permanent_and_transient_failures(tmp_path, status_code, expected):
+    """A 413/422 upload can never clear by retrying; raising a plain retryable
+    TransportError for it invites the same hot loop D13 closed for batches."""
+    http_client = httpx.Client(
+        transport=httpx.MockTransport(lambda request: httpx.Response(status_code, text="nope")),
+        base_url="http://test",
+    )
+    client = IngestClient(run_id=1, http_client=http_client, buffer_path=str(tmp_path / "buffer.sqlite"))
+
+    with pytest.raises(expected) as raised:
+        client.upload_blob(b"frame bytes", "image/jpeg")
+    if expected is TransportError:
+        assert not isinstance(raised.value, PermanentTransportError)
     client._buffer.close()
 
 
