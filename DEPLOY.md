@@ -17,16 +17,28 @@ sudo usermod -aG docker $USER
 
 Log out and back in for the group change to take effect.
 
-## 3. Clone the repo and set a real API key
+## 3. Clone the repo and write the deployment `.env`
 
 ```bash
 git clone <this repo's URL> balise
 cd balise
-echo "API_KEY=$(openssl rand -hex 32)" > .env
-echo "SESSION_SECRET=$(openssl rand -hex 32)" >> .env
+cat >> .env <<EOF
+API_KEY=$(openssl rand -hex 32)
+SESSION_SECRET=$(openssl rand -hex 32)
+BLOB_BACKEND=s3
+BLOB_S3_ENDPOINT_URL=https://nyc3.digitaloceanspaces.com
+BLOB_S3_BUCKET=<your Space name>
+BLOB_S3_REGION=nyc3
+BLOB_S3_ACCESS_KEY_ID=<your Spaces key>
+BLOB_S3_SECRET_ACCESS_KEY=<your Spaces secret>
+EOF
 ```
 
 Do **not** deploy with the `balise-dev-key`/`balise-dev-session-secret` defaults — they exist only so local development and tests don't require a `.env` file. `SESSION_SECRET` signs the web UI's login cookie; a known secret lets anyone forge a valid session.
+
+The `BLOB_*` values are not optional. `BLOB_BACKEND` defaults to `s3` on purpose (see `docs/BLOB_STORAGE_PLAN.md` D8), and the app validates the backend in its lifespan startup handler — so with the S3 settings missing, the container exits at boot with `missing required S3 blob settings: ...` and step 5 below never answers. Create the Space first (step 3 of the durability smoke test at the bottom of this file describes the bucket policy it should have). `BLOB_SPOOL_ROOT` and `BLOB_LOCAL_ROOT` already have container-appropriate values in `docker-compose.yml` and do not belong in `.env`.
+
+Every one of these reaches the container through the explicit `environment:` map in `docker-compose.yml`; Compose reads `.env` only for `${VAR}` substitution and does not otherwise inject it, and the image does not contain a `.env` file. A setting that has no `${VAR}` line in that map silently keeps its dev default no matter what `.env` says.
 
 ## 4. Start it
 
@@ -75,7 +87,7 @@ Port 8000 is open to the internet once this is running — the only protection i
 This smoke test requires real DigitalOcean Spaces credentials and is **not runnable by the automated suite**. Moto verifies the S3 protocol, but it does not exercise the real endpoint configuration, credential signing, TLS, or addressing mode.
 
 1. Create a DigitalOcean Space (bucket), with versioning or object lock enabled where available. Give the application credentials `PutObject` and `GetObject` access but not `DeleteObject` access.
-2. Set `BLOB_BACKEND=s3`, `BLOB_SPOOL_ROOT=/var/lib/balise/spool`, and all five `BLOB_S3_*` values from `.env.example` in the deployment's `.env` file.
+2. Confirm step 3's `.env` names that Space in `BLOB_BACKEND`/`BLOB_S3_*`. (`BLOB_SPOOL_ROOT` is already set to `/var/lib/balise/spool` by `docker-compose.yml`, backed by a named volume — every upload spools to a local temp file first regardless of backend.)
 3. Upload a test blob and retain its reference:
 
    ```bash

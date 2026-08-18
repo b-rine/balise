@@ -10,7 +10,7 @@ Steps 1–7 are implemented:
 4. Frame-ingest validation requiring uploaded blob refs — `44a465e`
 5. Client blob upload and permanent-failure handling — `c4b1350`
 6. S3 backend, deployment wiring, and backend/deployment tests — `db93805`
-7. Documentation updates — implemented in the working tree
+7. Documentation updates — `1dbf337`
 
 The one outstanding item is the manual real-DigitalOcean-Spaces smoke test documented in `DEPLOY.md`; automated S3 coverage uses moto and does not verify real Spaces infrastructure.
 

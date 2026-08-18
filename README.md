@@ -33,14 +33,23 @@ GET /runs/{id}/summary                        (stats; drift gated on declared gr
 ## Running locally
 
 ```bash
-docker compose up -d
+docker compose up -d db
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 alembic upgrade head
+cat >> .env <<'EOF'
+BLOB_BACKEND=local
+BLOB_SPOOL_ROOT=./var/blob-spool
+BLOB_LOCAL_ROOT=./var/blobs
+EOF
 uvicorn app.main:app --reload
 ```
 
+The blob settings are required, not optional. `BLOB_BACKEND` defaults to `s3` so that a real deployment cannot silently store frame bytes in ephemeral container storage, and the app validates the configured backend in its lifespan startup handler — so without them `uvicorn` exits immediately with `missing required S3 blob settings: ...`. Both roots must be on the same filesystem: local blobs are published with `os.replace`, which fails across mounts.
+
 `GET http://localhost:8000/health` should return `{"status":"ok"}` with no API key. Every other route requires an `X-API-Key` header matching `API_KEY` in `.env` (see `.env.example`; defaults to `balise-dev-key` for local dev only).
+
+`docker compose up -d` (no service name) additionally starts the containerised `app`, which uses the `s3` backend by default and will exit at boot unless the `BLOB_S3_*` variables are set — see [`DEPLOY.md`](./DEPLOY.md).
 
 ## Web UI
 
