@@ -23,7 +23,9 @@ _DEFAULT_CONTENT_TYPE = "application/octet-stream"
 
 def _validate_blob_ref(blob_ref: str) -> str:
     if _BLOB_REF_RE.fullmatch(blob_ref) is None:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="invalid blob_ref")
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="invalid blob_ref"
+        )
     return blob_ref
 
 
@@ -46,7 +48,7 @@ async def put_blob(
             size_bytes += len(chunk)
             if size_bytes > settings.max_blob_bytes:
                 raise HTTPException(
-                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                     detail="blob exceeds maximum size",
                 )
             digest.update(chunk)
