@@ -15,6 +15,15 @@ def test_dockerfile_runs_migrations_before_starting_uvicorn():
     assert migrate_index < uvicorn_index
 
 
+def test_docker_compose_passes_every_secret_deploy_md_tells_you_to_set():
+    """DEPLOY.md writes these into .env; compose's explicit `environment` map is
+    the only thing that reaches the container, so anything missing here silently
+    falls back to the published dev default."""
+    content = Path("docker-compose.yml").read_text()
+    for setting in ("API_KEY", "SESSION_SECRET", "SESSION_HTTPS_ONLY", "GRAFANA_DB_PASSWORD"):
+        assert f"{setting}: ${{{setting}:-" in content, f"{setting} is not passed through to the app container"
+
+
 def test_docker_compose_defines_blob_configuration_and_volumes():
     content = Path("docker-compose.yml").read_text()
     for setting in (
