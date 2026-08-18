@@ -20,15 +20,21 @@ def upgrade() -> None:
         # by_range('received_at') is current TimescaleDB syntax (2.13+).
         # On an older TimescaleDB, use the 2-arg form instead:
         #   SELECT create_hypertable('{table}', 'received_at', migrate_data => true)
+        # if_not_exists is what makes downgrade-then-upgrade work: downgrade()
+        # below deliberately leaves the tables as hypertables, so re-applying
+        # this revision would otherwise fail with "table is already a hypertable".
         op.execute(
-            f"SELECT create_hypertable('{table}', by_range('received_at'), migrate_data => true)"
+            f"SELECT create_hypertable('{table}', by_range('received_at'), "
+            "migrate_data => true, if_not_exists => TRUE)"
         )
 
 
 def downgrade() -> None:
-    # Nothing to undo here: Alembic always runs this downgrade() before 0001's
-    # when downgrading past this revision, and 0001's downgrade() already does
-    # DROP TABLE for each stream table. DROP TABLE works fine on a hypertable
-    # and also removes its Timescale metadata (chunks, dimensions, etc.), so
-    # there's no separate "un-hypertable" step needed.
+    # Deliberately a no-op, not an oversight. TimescaleDB has no inverse of
+    # create_hypertable; undoing it means building a plain table, copying every
+    # row, dropping the hypertable and renaming — a data-destructive rewrite with
+    # no caller. The two paths that matter both work without it: downgrading past
+    # this revision reaches 0001's DROP TABLE (which drops a hypertable and its
+    # Timescale metadata cleanly), and downgrading only to 0001 leaves hypertables
+    # in place, which upgrade()'s if_not_exists tolerates on the way back up.
     pass
