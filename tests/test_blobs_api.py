@@ -2,10 +2,14 @@ import asyncio
 import hashlib
 from pathlib import Path
 
+import boto3
 import pytest
+from moto import mock_aws
 from sqlalchemy import delete, func, select
 
+from app.blobs import S3BlobStore, get_blob_store
 from app.config import settings
+from app.main import app
 from app.models import Blob
 
 
@@ -117,6 +121,36 @@ async def test_concurrent_puts_same_digest(client, db_session):
     )
     assert [response.status_code for response in responses] == [204, 204]
     assert await db_session.scalar(select(func.count()).select_from(Blob).where(Blob.blob_ref == ref)) == 1
+
+
+async def test_successful_upload_leaves_no_spool_file_on_a_copying_backend(client):
+    """Every other test here runs against LocalBlobStore, whose os.replace CONSUMES
+    the spool file — so they pass whether or not the router cleans up on success.
+    S3's upload_fileobj copies it, and the unconditional finally is the only thing
+    between that and one leaked spool file per upload on the default backend."""
+    with mock_aws():
+        boto3.client(
+            "s3",
+            region_name="us-east-1",
+            aws_access_key_id="test",
+            aws_secret_access_key="test",
+        ).create_bucket(Bucket="balise-test")
+        store = S3BlobStore(
+            endpoint_url="https://s3.amazonaws.com",
+            bucket="balise-test",
+            region="us-east-1",
+            access_key_id="test",
+            secret_access_key="test",
+        )
+        app.dependency_overrides[get_blob_store] = lambda: store
+        try:
+            body = b"copied, not moved"
+            ref = blob_ref(body)
+            assert (await client.put(f"/blobs/{ref}", content=body)).status_code == 204
+            assert list(Path(settings.blob_spool_root).glob("spool-*")) == []
+            assert (await client.get(f"/blobs/{ref}")).content == body
+        finally:
+            app.dependency_overrides.pop(get_blob_store, None)
 
 
 async def test_object_without_row_gets_and_put_heals(client, db_session):
