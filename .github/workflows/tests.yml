@@ -1,0 +1,39 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      # The same Compose file developers use, so a broken service definition
+      # fails here rather than on someone's machine. --wait blocks on the
+      # healthchecks already declared in it.
+      - name: Start backing services
+        run: docker compose up -d --wait db
+
+      - name: Install
+        run: pip install -e ".[dev]"
+
+      - name: Migrate
+        run: alembic upgrade head
+
+      - name: Test
+        run: pytest -q
+
+  build-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the app image
+        run: docker build -t balise:ci .
