@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -46,9 +46,15 @@ class RunOut(BaseModel):
     ground_truth_end_pose_json: dict | None
 
 
+# NaN/Infinity survive Python's json module in both directions, so a non-finite
+# `t` would be stored and then serialised back as a bare `NaN` token that strict
+# JSON parsers reject. Rejecting it here is the only boundary that can.
+OffsetSeconds = Annotated[float, Field(allow_inf_nan=False)]
+
+
 class PoseRecord(BaseModel):
     seq: int
-    t: float
+    t: OffsetSeconds
     x: float
     y: float
     z: float
@@ -66,7 +72,7 @@ class PoseBatchCreate(BaseModel):
 
 class ImuRecord(BaseModel):
     seq: int
-    t: float
+    t: OffsetSeconds
     ax: float
     ay: float
     az: float
@@ -82,7 +88,7 @@ class ImuBatchCreate(BaseModel):
 
 class TtcRecord(BaseModel):
     seq: int
-    t: float
+    t: OffsetSeconds
     object_id: str
     ttc_seconds: float
     bbox_json: dict | None = None
@@ -95,7 +101,7 @@ class TtcBatchCreate(BaseModel):
 
 class FpgaMetricRecord(BaseModel):
     seq: int
-    t: float
+    t: OffsetSeconds
     stage: str
     latency_us: float
     throughput_mbps: float
@@ -108,7 +114,7 @@ class FpgaMetricBatchCreate(BaseModel):
 
 class FrameRecord(BaseModel):
     seq: int
-    t: float
+    t: OffsetSeconds
     frame_path: str | None = None
     blob_ref: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
     width: int
