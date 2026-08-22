@@ -149,6 +149,18 @@ class ImuOut(BaseModel):
     gz: float
 
 
+class ImuBucketOut(BaseModel):
+    t: float
+    n: int
+    run_id: int
+    ax: float
+    ay: float
+    az: float
+    gx: float
+    gy: float
+    gz: float
+
+
 class FrameOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
@@ -171,11 +183,28 @@ class TtcOut(BaseModel):
     bbox_json: dict | None
 
 
+class TtcBucketOut(BaseModel):
+    t: float
+    n: int
+    run_id: int
+    object_id: str
+    ttc_seconds: float
+
+
 class FpgaMetricOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
     run_id: int
     t: float
+    stage: str
+    latency_us: float
+    throughput_mbps: float
+
+
+class FpgaMetricBucketOut(BaseModel):
+    t: float
+    n: int
+    run_id: int
     stage: str
     latency_us: float
     throughput_mbps: float

@@ -3,9 +3,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
+from app.downsample import AGGREGATES, aggregate_query, decimate_query, raw_query, validate_params
 from app.ingest import claim_batch
 from app.models import Run, TtcEstimate
-from app.schemas import TtcBatchCreate, TtcOut
+from app.schemas import TtcBatchCreate, TtcBucketOut, TtcOut
 
 router = APIRouter()
 
@@ -27,17 +28,40 @@ async def ingest_ttc(
     return {"status": "accepted" if accepted else "duplicate"}
 
 
-@router.get("/runs/{run_id}/ttc", response_model=list[TtcOut])
-async def get_ttc(run_id: int, t_start: float | None = None, t_end: float | None = None, session: AsyncSession = Depends(get_session)) -> list[TtcEstimate]:
+@router.get("/runs/{run_id}/ttc", response_model=None)
+async def get_ttc(
+    run_id: int,
+    t_start: float | None = None,
+    t_end: float | None = None,
+    bucket_seconds: float | None = None,
+    agg: str | None = None,
+    limit: int | None = None,
+    session: AsyncSession = Depends(get_session),
+) -> list[TtcOut] | list[TtcBucketOut]:
     if await session.get(Run, run_id) is None:
         raise HTTPException(status_code=404, detail="run not found")
-    query = select(TtcEstimate).where(TtcEstimate.run_id == run_id)
-    if t_start is not None:
-        query = query.where(TtcEstimate.t >= t_start)
-    if t_end is not None:
-        query = query.where(TtcEstimate.t <= t_end)
-    result = await session.execute(query.order_by(TtcEstimate.t))
-    return list(result.scalars().all())
+    validate_params("ttc_estimates", bucket_seconds, agg, limit)
+    if bucket_seconds is None:
+        result = await session.execute(raw_query(TtcEstimate, run_id, t_start, t_end, limit))
+        return [TtcOut.model_validate(row) for row in result.scalars()]
+    if agg in AGGREGATES:
+        query = aggregate_query(
+            TtcEstimate,
+            [TtcEstimate.ttc_seconds],
+            [TtcEstimate.object_id],
+            run_id,
+            bucket_seconds,
+            agg,
+            t_start,
+            t_end,
+            limit,
+        )
+        result = await session.execute(query)
+        return [TtcBucketOut.model_validate(row) for row in result.mappings()]
+    result = await session.execute(
+        decimate_query(TtcEstimate, run_id, bucket_seconds, agg, t_start, t_end, limit)
+    )
+    return [TtcOut.model_validate(row) for row in result.scalars()]
 
 
 @router.get("/ttc", response_model=list[TtcOut])

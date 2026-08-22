@@ -1,11 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
+from app.downsample import AGGREGATES, aggregate_query, decimate_query, raw_query, validate_params
 from app.ingest import claim_batch
 from app.models import FpgaMetric, Run
-from app.schemas import FpgaMetricBatchCreate, FpgaMetricOut
+from app.schemas import FpgaMetricBatchCreate, FpgaMetricBucketOut, FpgaMetricOut
 
 router = APIRouter()
 
@@ -27,14 +27,37 @@ async def ingest_fpga_metrics(
     return {"status": "accepted" if accepted else "duplicate"}
 
 
-@router.get("/runs/{run_id}/fpga_metrics", response_model=list[FpgaMetricOut])
-async def get_fpga_metrics(run_id: int, t_start: float | None = None, t_end: float | None = None, session: AsyncSession = Depends(get_session)) -> list[FpgaMetric]:
+@router.get("/runs/{run_id}/fpga_metrics", response_model=None)
+async def get_fpga_metrics(
+    run_id: int,
+    t_start: float | None = None,
+    t_end: float | None = None,
+    bucket_seconds: float | None = None,
+    agg: str | None = None,
+    limit: int | None = None,
+    session: AsyncSession = Depends(get_session),
+) -> list[FpgaMetricOut] | list[FpgaMetricBucketOut]:
     if await session.get(Run, run_id) is None:
         raise HTTPException(status_code=404, detail="run not found")
-    query = select(FpgaMetric).where(FpgaMetric.run_id == run_id)
-    if t_start is not None:
-        query = query.where(FpgaMetric.t >= t_start)
-    if t_end is not None:
-        query = query.where(FpgaMetric.t <= t_end)
-    result = await session.execute(query.order_by(FpgaMetric.t))
-    return list(result.scalars().all())
+    validate_params("fpga_metrics", bucket_seconds, agg, limit)
+    if bucket_seconds is None:
+        result = await session.execute(raw_query(FpgaMetric, run_id, t_start, t_end, limit))
+        return [FpgaMetricOut.model_validate(row) for row in result.scalars()]
+    if agg in AGGREGATES:
+        query = aggregate_query(
+            FpgaMetric,
+            [FpgaMetric.latency_us, FpgaMetric.throughput_mbps],
+            [FpgaMetric.stage],
+            run_id,
+            bucket_seconds,
+            agg,
+            t_start,
+            t_end,
+            limit,
+        )
+        result = await session.execute(query)
+        return [FpgaMetricBucketOut.model_validate(row) for row in result.mappings()]
+    result = await session.execute(
+        decimate_query(FpgaMetric, run_id, bucket_seconds, agg, t_start, t_end, limit)
+    )
+    return [FpgaMetricOut.model_validate(row) for row in result.scalars()]
