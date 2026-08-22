@@ -4,6 +4,33 @@ Balise ingests every sensor/pose/estimator stream a robot platform produces — 
 
 Full design rationale: [`BALISE_OVERVIEW.md`](./BALISE_OVERVIEW.md).
 
+## Why this exists
+
+The default way a robotics project collects telemetry is a pile of per-experiment CSVs, each written by a one-off script, each with its own column names and its own idea of what a timestamp means. That works until you want to answer a question that spans runs — *did the estimator's drift get worse after that firmware change?*, *which frames had a TTC under two seconds?* — at which point there is nothing to query and no shared notion of what a "run" was.
+
+Balise is the storage and API layer that makes those questions answerable. Its job is narrow and deliberately unglamorous:
+
+- **Accept telemetry from an unreliable edge device** without losing records to a dropped link or double-counting them on retry.
+- **Give every stream one consistent time base**, so records from different streams in the same run can be lined up without anybody reasoning about clock skew.
+- **Store frame bytes durably and immutably**, addressed by content hash, so a downstream labeling pipeline can still fetch the exact pixels months later.
+- **Serve range and cross-run queries** over all of it, plus per-run summary statistics.
+
+**Who it's for.** One engineer (or a small team) running a handful of robot platforms who wants their capture data to be a queryable asset rather than a directory of files. It is sized for one-Jetson-scale capture, not for a fleet telemetry firehose.
+
+**What it is not.** Not a visualization tool (Grafana is wired up for that), not a training pipeline, not a general-purpose time-series database — it is an opinionated schema and API on top of one. It requires no GPU: this is storage, API design, and edge-reliability engineering.
+
+## Where it fits
+
+Balise is the telemetry backbone of a set of sibling services:
+
+| Project | Relationship |
+| --- | --- |
+| [`etiquette`](https://github.com/b-rine/etiquette) | Reads `frame_meta.blob_ref` and fetches frame bytes through `GET /blobs/{ref}` to auto-label them. Its sealed-snapshot reproducibility depends on Balise never reusing or overwriting a `blob_ref`. |
+| [`escadrille`](https://github.com/b-rine/escadrille) | Fleet agents carry a `balise_run_id` on ack/complete, so a mission's execution is tied to the telemetry it produced. |
+| [`forge`](https://github.com/b-rine/forge), [`entrepot`](https://github.com/b-rine/entrepot) | Siblings in the same portfolio rather than runtime dependencies — the same scheduler/feature-store muscle applied to a synthetic domain. |
+
+Nothing here calls out to those services; the coupling runs the other way, which is why the blob contract (content-addressed, never overwritten) is treated as a hard interface rather than an implementation detail.
+
 ## Data flow
 
 ```
@@ -51,6 +78,113 @@ The blob settings are required, not optional. `BLOB_BACKEND` defaults to `s3` so
 
 `docker compose up -d` (no service name) additionally starts the containerised `app`, which uses the `s3` backend by default and will exit at boot unless the `BLOB_S3_*` variables are set — see [`DEPLOY.md`](./DEPLOY.md).
 
+## Usage
+
+### From the capture device
+
+`balise_client.IngestClient` is the supported way to write. It batches records in memory, flushes on a background thread, and spills to a local SQLite buffer when the network is down — so a capture loop never blocks on the API and never loses a batch to a dropped link.
+
+```python
+import time
+import httpx
+from balise_client import IngestClient
+
+BASE_URL, API_KEY = "http://localhost:8000", "balise-dev-key"
+http = httpx.Client(base_url=BASE_URL, headers={"X-API-Key": API_KEY}, timeout=5.0)
+
+run_id = http.post("/runs", json={"platform": "jetson-orin-nano", "source_type": "real"}).json()["id"]
+
+client = IngestClient(run_id=run_id, base_url=BASE_URL, api_key=API_KEY)
+client.start()
+
+t0 = time.monotonic()
+try:
+    while capturing():
+        t = time.monotonic() - t0            # the run-relative time base, always
+
+        client.record_pose(t=t, x=x, y=y, z=z, qw=qw, qx=qx, qy=qy, qz=qz)
+        client.record_imu(t=t, ax=ax, ay=ay, az=az, gx=gx, gy=gy, gz=gz)
+
+        blob_ref = client.upload_blob(jpeg_bytes, content_type="image/jpeg")
+        client.record_frame(t=t, blob_ref=blob_ref, width=1280, height=720)
+
+        client.record_ttc(t=t, object_id="lead-vehicle", ttc_seconds=1.8)
+        client.record_fpga_metric(t=t, stage="rectify", latency_us=820.0, throughput_mbps=310.0)
+finally:
+    client.stop()                            # stages and flushes what is still buffered, then closes
+
+http.patch(f"/runs/{run_id}", json={
+    "mark_ended": True,
+    "ground_truth_end_pose_json": {"x": 12.0, "y": 0.5, "z": 0.0},   # optional; unlocks drift
+})
+```
+
+`upload_blob` is a *synchronous* call that returns only once the bytes are stored, and `record_frame` rejects any `blob_ref` that is not `sha256:<64 hex>`. That ordering is deliberate: frame metadata never enters the buffer naming bytes that were never written. It also means an offline device records no frames — a visible failure at capture time instead of a silent one at labeling time.
+
+Uploading blobs without the client is a plain `PUT`, since the key *is* the digest:
+
+```bash
+REF="sha256:$(sha256sum frame.jpg | cut -d' ' -f1)"
+curl -X PUT "http://localhost:8000/blobs/$REF" \
+  -H "X-API-Key: balise-dev-key" -H "Content-Type: image/jpeg" \
+  --data-binary @frame.jpg          # 204 stored; 400 digest mismatch; 413 too large
+```
+
+### Writing without the client
+
+Any HTTP client can post batches directly. The idempotency contract is the whole interface: generate `batch_id` once per batch and reuse it verbatim on every retry.
+
+```bash
+curl -X POST http://localhost:8000/runs/1/poses \
+  -H "X-API-Key: balise-dev-key" -H "Content-Type: application/json" \
+  -d '{
+        "batch_id": "3f0f0a5e-2b31-4e6a-9a0f-9a0f3f0f0a5e",
+        "records": [
+          {"seq": 0, "t": 0.00, "x": 0.0, "y": 0.0, "z": 0.0, "qw": 1, "qx": 0, "qy": 0, "qz": 0},
+          {"seq": 1, "t": 0.05, "x": 0.1, "y": 0.0, "z": 0.0, "qw": 1, "qx": 0, "qy": 0, "qz": 0}
+        ]
+      }'
+```
+
+Replaying that exact request is a no-op that still returns success.
+
+### Reading it back
+
+```bash
+# One run, one stream, a time window inside it
+curl -H "X-API-Key: balise-dev-key" \
+  "http://localhost:8000/runs/1/poses?t_start=0&t_end=30"
+
+# Across every run: which frames had a near-collision estimate?
+curl -H "X-API-Key: balise-dev-key" \
+  "http://localhost:8000/ttc?ttc_seconds_lt=2.0"
+
+# Per-run statistics; drift is reported only if ground truth was declared
+curl -H "X-API-Key: balise-dev-key" \
+  "http://localhost:8000/runs/1/summary"
+```
+
+`GET /runs/{id}/summary` returns duration, per-stream sample counts and mean rates, path length, and — only when the run declared `ground_truth_end_pose_json` — the estimator's end-point drift. Drift is gated rather than defaulted so a summary can never report a confident-looking `0.0` for a run that never had ground truth.
+
+Fetching frame bytes back is the same content-addressed key: `GET /blobs/{blob_ref}` streams them, `HEAD` checks existence without transferring.
+
+## Configuration
+
+Read from `.env` (see `.env.example`) or the environment. Defaults are development-only.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | `postgresql+asyncpg://balise:balise@localhost:5432/balise` | Postgres/TimescaleDB connection. |
+| `API_KEY` | `balise-dev-key` | Required in `X-API-Key` on every route except `/health`. |
+| `SESSION_SECRET` | `balise-dev-session-secret` | Signs the web UI's login cookie. **Must** be replaced in any deployment — a known secret lets anyone forge a session. |
+| `SESSION_HTTPS_ONLY` | `false` | Set `true` behind TLS so the session cookie is `Secure`. |
+| `BLOB_BACKEND` | `s3` | `s3` or `local`. Defaults to `s3` so a deployment cannot silently store frames in ephemeral container storage. |
+| `BLOB_SPOOL_ROOT` | *(unset)* | Staging directory for in-flight uploads. Required for `local`. |
+| `BLOB_LOCAL_ROOT` | *(unset)* | Published blob directory. Required for `local`, and must share a filesystem with the spool root. |
+| `BLOB_S3_ENDPOINT_URL`, `BLOB_S3_BUCKET`, `BLOB_S3_REGION`, `BLOB_S3_ACCESS_KEY_ID`, `BLOB_S3_SECRET_ACCESS_KEY` | *(unset)* | Required together for `s3`; validated at startup, not at first write. |
+| `MAX_BLOB_BYTES` | `33554432` (32 MiB) | Upload cap. Exceeding it returns `413` and the spool file is removed. |
+| `GRAFANA_DB_PASSWORD` | `balise-grafana-ro` | Password for the read-only Postgres role the Grafana datasource uses. |
+
 ## Web UI
 
 A read-only browser UI lives at `http://localhost:8000/ui/login` — log in with the API key to browse runs and view a trajectory chart per run. Session-cookie auth, separate from the API's `X-API-Key` header.
@@ -66,6 +200,8 @@ docker compose up -d db
 source .venv/bin/activate
 pytest -v
 ```
+
+The suite runs against the Compose database and truncates between tests, so it needs exclusive use of it — running two suites against the same database concurrently produces phantom failures. It covers the API, the ingest client's buffering and retry behaviour, both blob backends (S3 via `moto`), and an Alembic up/down/up cycle on a throwaway database.
 
 ## Deploying
 
@@ -98,3 +234,16 @@ HEAD /blobs/{blob_ref}               # 200; 404 if missing; 422 malformed ref
 
 GET  /health                         # no API key required
 ```
+
+## Status and scope
+
+Every phase of [`BALISE_OVERVIEW.md`](./BALISE_OVERVIEW.md) is implemented, including the content-addressed blob store described in [`docs/BLOB_STORAGE_PLAN.md`](./docs/BLOB_STORAGE_PLAN.md). Deliberately out of scope for v1:
+
+- **Real DigitalOcean Spaces verification.** The S3 backend is exercised against `moto`; the one check that proves a `blob_ref` survives a real deploy needs a paid Spaces account and is documented as a manual step in [`DEPLOY.md`](./DEPLOY.md).
+- **Blob retention is operational, not enforced.** Content-addressing constrains naming, not durability — anything with bucket credentials can still delete an object, which is why the never-overwrite guarantee is stated as an operational invariant rather than implied by the scheme.
+- **No orphan sweep.** Bytes uploaded for a batch that never committed are left in place; deleting them safely would need a generous age threshold.
+- **No image validation.** Balise stores bytes and a caller-supplied media type; it does not check that they decode.
+
+## License
+
+[MIT](./LICENSE) © Brian Nguyen
