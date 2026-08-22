@@ -170,7 +170,9 @@ curl -H "X-API-Key: balise-dev-key" \
 Per-run stream queries can downsample on run-relative `t`. Supply both
 `bucket_seconds` and `agg`; `first` and `last` return unchanged source rows,
 while `mean`, `min`, and `max` return bucket rows for IMU, TTC, and FPGA
-metrics. Pose and frame streams support decimation only. For example:
+metrics — one row per `(bucket, object_id)` for TTC and per `(bucket, stage)`
+for FPGA metrics, since a mean across objects or stages describes nothing. Pose
+and frame streams support decimation only. For example:
 
 ```text
 GET /runs/42/imu?t_start=0&t_end=60&bucket_seconds=0.1&agg=mean&limit=1000
@@ -231,11 +233,11 @@ POST /runs/{id}/frames
 POST /runs/{id}/ttc
 POST /runs/{id}/fpga_metrics
 
-GET  /runs/{id}/poses?t_start=&t_end=
-GET  /runs/{id}/imu?t_start=&t_end=
-GET  /runs/{id}/frames?t_start=&t_end=
-GET  /runs/{id}/ttc?t_start=&t_end=
-GET  /runs/{id}/fpga_metrics?t_start=&t_end=
+GET  /runs/{id}/poses?t_start=&t_end=&bucket_seconds=&agg=&limit=
+GET  /runs/{id}/imu?t_start=&t_end=&bucket_seconds=&agg=&limit=
+GET  /runs/{id}/frames?t_start=&t_end=&bucket_seconds=&agg=&limit=
+GET  /runs/{id}/ttc?t_start=&t_end=&bucket_seconds=&agg=&limit=
+GET  /runs/{id}/fpga_metrics?t_start=&t_end=&bucket_seconds=&agg=&limit=
 GET  /ttc?ttc_seconds_lt=&run_id=&after=     # cross-run filter
 
 PUT  /blobs/{blob_ref}               # 204; 400 digest mismatch; 413 too large; 422 malformed ref

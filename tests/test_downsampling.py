@@ -142,6 +142,8 @@ async def test_aggregation_is_rejected_for_pose_and_frame_streams(
         {"agg": "first"},
         {"bucket_seconds": 0, "agg": "first"},
         {"bucket_seconds": -1, "agg": "first"},
+        {"bucket_seconds": "inf", "agg": "first"},
+        {"bucket_seconds": "nan", "agg": "first"},
         {"bucket_seconds": 1, "agg": "median"},
         {"limit": 0},
         {"limit": 50001},
@@ -199,6 +201,7 @@ async def test_equal_t_ties_are_resolved_by_id(client, db_session):
     last = await client.get(
         f"/runs/{run_id}/imu", params={"bucket_seconds": 0.1, "agg": "last"}
     )
+    assert first.status_code == last.status_code == 200
     assert first.json()[0]["id"] == min(row.id for row in rows)
     assert last.json()[0]["id"] == max(row.id for row in rows)
 
@@ -266,6 +269,134 @@ async def test_negative_t_buckets_downward(client):
 
 
 @pytest.mark.asyncio
+async def test_pose_stream_decimates_to_one_real_row_per_bucket(client):
+    run_id = await _create_run(client)
+    records = [
+        {"seq": i, "t": t, "x": float(i), "y": 0.0, "z": 0.0,
+         "qw": 1.0, "qx": 0.0, "qy": 0.0, "qz": 0.0}
+        for i, t in enumerate([0.01, 0.09, 0.25])
+    ]
+    await _post(client, run_id, "poses", records)
+
+    first = await client.get(
+        f"/runs/{run_id}/poses", params={"bucket_seconds": 0.1, "agg": "first"}
+    )
+    last = await client.get(
+        f"/runs/{run_id}/poses", params={"bucket_seconds": 0.1, "agg": "last"}
+    )
+
+    assert first.status_code == last.status_code == 200
+    assert [(row["t"], row["x"]) for row in first.json()] == [(0.01, 0.0), (0.25, 2.0)]
+    assert [(row["t"], row["x"]) for row in last.json()] == [(0.09, 1.0), (0.25, 2.0)]
+    assert all(set(row) == set(PoseOut.model_fields) for row in first.json() + last.json())
+
+
+@pytest.mark.asyncio
+async def test_frame_stream_decimates_to_one_real_row_per_bucket(client):
+    run_id = await _create_run(client)
+    refs = []
+    for i in range(3):
+        body = f"decimated frame {i}".encode()
+        ref = f"sha256:{hashlib.sha256(body).hexdigest()}"
+        assert (await client.put(f"/blobs/{ref}", content=body)).status_code == 204
+        refs.append(ref)
+    records = [
+        {"seq": i, "t": t, "blob_ref": refs[i], "width": 1920, "height": 1080}
+        for i, t in enumerate([0.01, 0.09, 0.25])
+    ]
+    await _post(client, run_id, "frames", records)
+
+    first = await client.get(
+        f"/runs/{run_id}/frames", params={"bucket_seconds": 0.1, "agg": "first"}
+    )
+    last = await client.get(
+        f"/runs/{run_id}/frames", params={"bucket_seconds": 0.1, "agg": "last"}
+    )
+
+    assert first.status_code == last.status_code == 200
+    assert [(row["t"], row["blob_ref"]) for row in first.json()] == [
+        (0.01, refs[0]),
+        (0.25, refs[2]),
+    ]
+    assert [(row["t"], row["blob_ref"]) for row in last.json()] == [
+        (0.09, refs[1]),
+        (0.25, refs[2]),
+    ]
+    assert all(set(row) == set(FrameOut.model_fields) for row in first.json() + last.json())
+
+
+@pytest.mark.asyncio
+async def test_ttc_min_reduces_within_each_object_not_across_them(client):
+    run_id = await _create_run(client)
+    records = [
+        {"seq": 0, "t": 0.01, "object_id": "a", "ttc_seconds": 5},
+        {"seq": 1, "t": 0.02, "object_id": "a", "ttc_seconds": 3},
+        {"seq": 2, "t": 0.03, "object_id": "b", "ttc_seconds": 9},
+        {"seq": 3, "t": 0.04, "object_id": "b", "ttc_seconds": 20},
+    ]
+    await _post(client, run_id, "ttc", records)
+    response = await client.get(
+        f"/runs/{run_id}/ttc", params={"bucket_seconds": 0.1, "agg": "min"}
+    )
+    assert response.status_code == 200
+    assert response.json() == [
+        {"t": 0.0, "n": 2, "run_id": run_id, "object_id": "a", "ttc_seconds": 3.0},
+        {"t": 0.0, "n": 2, "run_id": run_id, "object_id": "b", "ttc_seconds": 9.0},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_fpga_max_reduces_within_each_stage_not_across_them(client):
+    run_id = await _create_run(client)
+    records = [
+        {"seq": 0, "t": 0.01, "stage": "rectify", "latency_us": 10, "throughput_mbps": 100},
+        {"seq": 1, "t": 0.02, "stage": "rectify", "latency_us": 30, "throughput_mbps": 300},
+        {"seq": 2, "t": 0.03, "stage": "warp", "latency_us": 200, "throughput_mbps": 2000},
+        {"seq": 3, "t": 0.04, "stage": "warp", "latency_us": 100, "throughput_mbps": 1000},
+    ]
+    await _post(client, run_id, "fpga_metrics", records)
+    response = await client.get(
+        f"/runs/{run_id}/fpga_metrics", params={"bucket_seconds": 0.1, "agg": "max"}
+    )
+    assert response.status_code == 200
+    assert response.json() == [
+        {
+            "t": 0.0,
+            "n": 2,
+            "run_id": run_id,
+            "stage": "rectify",
+            "latency_us": 30.0,
+            "throughput_mbps": 300.0,
+        },
+        {
+            "t": 0.0,
+            "n": 2,
+            "run_id": run_id,
+            "stage": "warp",
+            "latency_us": 200.0,
+            "throughput_mbps": 2000.0,
+        },
+    ]
+
+
+@pytest.mark.asyncio
+async def test_limit_bounds_bucket_rows_on_the_aggregation_path(client):
+    run_id = await _create_run(client)
+    await _post(
+        client,
+        run_id,
+        "imu",
+        [_imu_record(i, t, i) for i, t in enumerate([0.05, 0.15, 0.25])],
+    )
+    response = await client.get(
+        f"/runs/{run_id}/imu",
+        params={"bucket_seconds": 0.1, "agg": "mean", "limit": 2},
+    )
+    assert response.status_code == 200
+    assert [row["t"] for row in response.json()] == [0.0, 0.1]
+
+
+@pytest.mark.asyncio
 async def test_no_parameter_responses_exactly_match_existing_output_models(client, db_session):
     run_id = await _create_run(client)
     batch_id = uuid.uuid4()
@@ -295,5 +426,9 @@ async def test_no_parameter_responses_exactly_match_existing_output_models(clien
         response = await client.get(f"/runs/{run_id}/{stream}")
         assert response.status_code == 200
         expected = schema.model_validate(obj).model_dump(mode="json")
-        assert response.json() == [expected]
-        assert set(response.json()[0]) == set(schema.model_fields)
+        body = response.json()
+        assert body == [expected]
+        assert set(body[0]) == set(schema.model_fields)
+        assert {name: type(value) for name, value in body[0].items()} == {
+            name: type(value) for name, value in expected.items()
+        }

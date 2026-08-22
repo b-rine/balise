@@ -1,8 +1,10 @@
 from collections.abc import Sequence
+from decimal import Decimal
+from math import isfinite
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import BigInteger, Numeric, cast, column, func, literal, select
+from sqlalchemy import BigInteger, Numeric, cast, func, literal, select
 from sqlalchemy.dialects.postgresql import DOUBLE_PRECISION
 from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.sql import Select
@@ -19,9 +21,14 @@ ALLOWED_AGGREGATIONS = {
 }
 
 
-def bucket_expression(bucket_seconds: float) -> ColumnElement[float]:
-    width = cast(literal(bucket_seconds), Numeric)
-    return cast(func.floor(cast(column("t"), Numeric) / width) * width, DOUBLE_PRECISION)
+def bucket_expression(model: Any, bucket_seconds: float) -> ColumnElement[float]:
+    """The bucket key, computed in `numeric` so that widths with a short decimal
+    form (0.1, 0.05, ...) do not land a row one bucket low — see D2 in
+    docs/DOWNSAMPLING_PLAN.md. The width is bound as `numeric` via the float's
+    shortest round-trip repr; binding it as `float8` would hand PostgreSQL a
+    15-significant-digit conversion before the exact arithmetic starts."""
+    width = literal(Decimal(repr(bucket_seconds)), Numeric)
+    return cast(func.floor(cast(model.t, Numeric) / width) * width, DOUBLE_PRECISION)
 
 
 def _range_query(
@@ -63,14 +70,14 @@ def aggregate_query(
     t_end: float | None,
     limit: int | None,
 ) -> Select:
-    bucket = bucket_expression(bucket_seconds)
+    bucket = bucket_expression(model, bucket_seconds)
     aggregate = {"mean": func.avg, "min": func.min, "max": func.max}[agg]
     query = select(
         bucket.label("t"),
         cast(func.count(), BigInteger).label("n"),
         literal(run_id).label("run_id"),
         *group_columns,
-        *(aggregate(column).label(column.key) for column in numeric_columns),
+        *(aggregate(col).label(col.key) for col in numeric_columns),
     )
     query = _range_query(query, model, run_id, t_start, t_end)
     query = query.group_by(bucket, *group_columns).order_by(bucket, *group_columns)
@@ -88,7 +95,7 @@ def decimate_query(
     t_end: float | None,
     limit: int | None,
 ) -> Select:
-    bucket = bucket_expression(bucket_seconds)
+    bucket = bucket_expression(model, bucket_seconds)
     query = _range_query(select(model).distinct(bucket), model, run_id, t_start, t_end)
     if agg == "first":
         query = query.order_by(bucket, model.t, model.id)
@@ -110,8 +117,10 @@ def validate_params(
             status_code=422,
             detail="bucket_seconds and agg must be provided together",
         )
-    if bucket_seconds is not None and not bucket_seconds > 0:
-        raise HTTPException(status_code=422, detail="bucket_seconds must be greater than 0")
+    if bucket_seconds is not None and not (isfinite(bucket_seconds) and bucket_seconds > 0):
+        raise HTTPException(
+            status_code=422, detail="bucket_seconds must be a finite value greater than 0"
+        )
     if limit is not None and not 1 <= limit <= 50000:
         raise HTTPException(status_code=422, detail="limit must be between 1 and 50000")
     if agg is not None and agg not in ALLOWED_AGGREGATIONS[stream]:
