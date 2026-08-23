@@ -1,8 +1,9 @@
 from datetime import datetime
+from math import isfinite
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from app.params import Int32
 
@@ -14,10 +15,29 @@ from app.params import Int32
 FiniteFloat = Annotated[float, Field(allow_inf_nan=False)]
 
 
+def _reject_non_finite(payload: dict) -> dict:
+    """`jsonb` has no NaN or Infinity, so `json.dumps` emitting a bare token for
+    one is an unparseable write, not a stored value — the same reason
+    FiniteFloat exists, one level down inside a caller-supplied object."""
+    stack: list[object] = [payload]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, float) and not isfinite(node):
+            raise ValueError("JSON payload must not contain NaN or Infinity")
+        if isinstance(node, dict):
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return payload
+
+
+JsonObject = Annotated[dict, AfterValidator(_reject_non_finite)]
+
+
 class RunCreate(BaseModel):
     platform: str
     source_type: Literal["real", "sim"]
-    config_json: dict | None = None
+    config_json: JsonObject | None = None
     git_commit: str | None = None
 
 
@@ -65,7 +85,7 @@ class PoseRecord(BaseModel):
     qx: FiniteFloat
     qy: FiniteFloat
     qz: FiniteFloat
-    cov_json: dict | None = None
+    cov_json: JsonObject | None = None
 
 
 class PoseBatchCreate(BaseModel):
@@ -94,7 +114,7 @@ class TtcRecord(BaseModel):
     t: FiniteFloat
     object_id: str
     ttc_seconds: FiniteFloat
-    bbox_json: dict | None = None
+    bbox_json: JsonObject | None = None
 
 
 class TtcBatchCreate(BaseModel):
