@@ -6,12 +6,12 @@ Balise ingests every sensor/pose/estimator stream your robot platform produces �
 
 No GPU needed. This is storage, API, and edge-reliability engineering — the same "data and orchestration layer" muscle Entrepôt/Forge were built to demonstrate, just applied to real sensor data instead of a synthetic domain.
 
-## Status (as of 2026-08-17)
+## Status (as of 2026-08-23)
 
 Phases 1–5 are done, plus Component 7 and both stretch goals (Grafana dashboard, web UI). Open items:
 - **The real-Spaces durability smoke test is still manual and outstanding.** The S3-compatible backend is designed for DigitalOcean Spaces and unit-tested against moto, but that does not verify a real Spaces endpoint, credentials, signing, TLS, addressing mode, or survival across a real deploy. The manual check is documented in `DEPLOY.md`.
-- **Phase 6 checkpoint 23** (confirm Mirage's `source_type=sim` runs work against the live endpoints with no changes) is unblocked now that Mirage Phase A exists, but hasn't been explicitly re-verified since.
-- **Phase 6 checkpoint 24** (Étiquette resolving `blob_ref` through Balise) remains outstanding because Étiquette does not exist yet.
+- **Phase 6 checkpoint 23** (Mirage's `source_type=sim` runs against the live endpoints with no changes) — **verified 2026-08-22**. Mirage's env-gated live suite ran against a real Balise instance: 129 passed, no contract drift. Recorded in Mirage's `docs/GAP_AUDIT.md`.
+- **Phase 6 checkpoint 24** (Étiquette resolving `blob_ref` through Balise) — **the local half is verified 2026-08-23**, against a real Balise on the local blob backend: Étiquette's `scripts/import_run.py` resolved `GET /runs`, `GET /runs/{id}/frames` and `HEAD /blobs/{ref}` for every frame, importing 3 of 3; a re-import skipped all 3 as identical, confirming the snapshot is not a live view. What remains blocked is only the checkpoint's literal wording — fetching bytes back *from Spaces* — which needs the paid bucket named above.
 - **Real deployment** (`DEPLOY.md`) is written but has not been run against an actual droplet yet.
 
 ## Why This Matters
