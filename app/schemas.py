@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.params import Int32
+
 
 class RunCreate(BaseModel):
     platform: str
@@ -53,7 +55,7 @@ OffsetSeconds = Annotated[float, Field(allow_inf_nan=False)]
 
 
 class PoseRecord(BaseModel):
-    seq: int
+    seq: Int32
     t: OffsetSeconds
     x: float
     y: float
@@ -71,7 +73,7 @@ class PoseBatchCreate(BaseModel):
 
 
 class ImuRecord(BaseModel):
-    seq: int
+    seq: Int32
     t: OffsetSeconds
     ax: float
     ay: float
@@ -87,7 +89,7 @@ class ImuBatchCreate(BaseModel):
 
 
 class TtcRecord(BaseModel):
-    seq: int
+    seq: Int32
     t: OffsetSeconds
     object_id: str
     ttc_seconds: float
@@ -100,7 +102,7 @@ class TtcBatchCreate(BaseModel):
 
 
 class FpgaMetricRecord(BaseModel):
-    seq: int
+    seq: Int32
     t: OffsetSeconds
     stage: str
     latency_us: float
@@ -113,12 +115,12 @@ class FpgaMetricBatchCreate(BaseModel):
 
 
 class FrameRecord(BaseModel):
-    seq: int
+    seq: Int32
     t: OffsetSeconds
     frame_path: str | None = None
     blob_ref: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
-    width: int
-    height: int
+    width: Int32
+    height: Int32
     exposure_ms: float | None = None
 
 
@@ -174,8 +176,8 @@ class FrameOut(BaseModel):
     t: float
     frame_path: str | None
     blob_ref: str
-    width: int
-    height: int
+    width: Int32
+    height: Int32
     exposure_ms: float | None
 
 

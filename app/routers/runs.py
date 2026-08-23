@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.models import Run
+from app.params import Int32, RunId
 from app.schemas import RunCreate, RunOut, RunSummaryOut, RunUpdate
 from app.summary import build_run_summary
 
@@ -20,7 +21,7 @@ async def create_run(payload: RunCreate, session: AsyncSession = Depends(get_ses
 
 
 @router.patch("/runs/{run_id}", response_model=RunOut)
-async def update_run(run_id: int, payload: RunUpdate, session: AsyncSession = Depends(get_session)) -> Run:
+async def update_run(run_id: RunId, payload: RunUpdate, session: AsyncSession = Depends(get_session)) -> Run:
     run = await session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
@@ -56,14 +57,14 @@ async def fetch_runs(
 async def list_runs(
     platform: str | None = None,
     source_type: str | None = None,
-    after: int | None = None,
+    after: Int32 | None = None,
     session: AsyncSession = Depends(get_session),
 ) -> list[Run]:
     return await fetch_runs(session, platform, source_type, after)
 
 
 @router.get("/runs/{run_id}/summary", response_model=RunSummaryOut)
-async def get_run_summary(run_id: int, session: AsyncSession = Depends(get_session)) -> RunSummaryOut:
+async def get_run_summary(run_id: RunId, session: AsyncSession = Depends(get_session)) -> RunSummaryOut:
     run = await session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")

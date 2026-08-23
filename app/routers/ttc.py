@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_session
 from app.downsample import AGGREGATES, aggregate_query, decimate_query, raw_query, validate_params
 from app.ingest import claim_batch
+from app.params import Int32, Int64, RunId
 from app.models import Run, TtcEstimate
 from app.schemas import TtcBatchCreate, TtcBucketOut, TtcOut
 
@@ -13,7 +14,7 @@ router = APIRouter()
 
 @router.post("/runs/{run_id}/ttc", status_code=202)
 async def ingest_ttc(
-    run_id: int, payload: TtcBatchCreate, session: AsyncSession = Depends(get_session)
+    run_id: RunId, payload: TtcBatchCreate, session: AsyncSession = Depends(get_session)
 ) -> dict[str, str]:
     run = await session.get(Run, run_id)
     if run is None:
@@ -30,7 +31,7 @@ async def ingest_ttc(
 
 @router.get("/runs/{run_id}/ttc", response_model=None)
 async def get_ttc(
-    run_id: int,
+    run_id: RunId,
     t_start: float | None = None,
     t_end: float | None = None,
     bucket_seconds: float | None = None,
@@ -67,8 +68,8 @@ async def get_ttc(
 @router.get("/ttc", response_model=list[TtcOut])
 async def filter_ttc(
     ttc_seconds_lt: float,
-    run_id: int | None = None,
-    after: int | None = None,
+    run_id: Int32 | None = None,
+    after: Int64 | None = None,
     session: AsyncSession = Depends(get_session),
 ) -> list[TtcEstimate]:
     query = select(TtcEstimate).where(TtcEstimate.ttc_seconds < ttc_seconds_lt)

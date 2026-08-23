@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_session
 from app.downsample import decimate_query, raw_query, validate_params
 from app.ingest import claim_batch
+from app.params import RunId
 from app.models import Pose, Run
 from app.schemas import PoseBatchCreate, PoseOut
 
@@ -12,7 +13,7 @@ router = APIRouter()
 
 @router.post("/runs/{run_id}/poses", status_code=202)
 async def ingest_poses(
-    run_id: int, payload: PoseBatchCreate, session: AsyncSession = Depends(get_session)
+    run_id: RunId, payload: PoseBatchCreate, session: AsyncSession = Depends(get_session)
 ) -> dict[str, str]:
     run = await session.get(Run, run_id)
     if run is None:
@@ -32,7 +33,7 @@ async def ingest_poses(
 
 @router.get("/runs/{run_id}/poses", response_model=None)
 async def get_poses(
-    run_id: int,
+    run_id: RunId,
     t_start: float | None = None,
     t_end: float | None = None,
     bucket_seconds: float | None = None,
