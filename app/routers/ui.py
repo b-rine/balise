@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.db import get_session
 from app.models import Pose, Run
+from app.params import RunId
 from app.routers.runs import fetch_runs
 from app.summary import build_run_summary
 from app.ui_auth import require_ui_session
@@ -58,7 +59,7 @@ async def runs_list(
 
 
 @router.get("/runs/{run_id}", response_class=HTMLResponse, dependencies=[Depends(require_ui_session)])
-async def run_detail(request: Request, run_id: int, session: AsyncSession = Depends(get_session)) -> HTMLResponse:
+async def run_detail(request: Request, run_id: RunId, session: AsyncSession = Depends(get_session)) -> HTMLResponse:
     run = await session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")

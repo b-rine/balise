@@ -1,7 +1,15 @@
 apiVersion: 1
 
+# Grafana refuses to start ("Datasource provisioning error: data source not
+# found") if a provisioned datasource that already exists without a uid is
+# given one, so the named datasource is dropped and recreated on every boot.
+deleteDatasources:
+  - name: Balise (TimescaleDB)
+    orgId: 1
+
 datasources:
   - name: Balise (TimescaleDB)
+    uid: balise-timescale
     type: postgres
     access: proxy
     url: db:5432

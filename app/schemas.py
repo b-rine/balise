@@ -1,21 +1,63 @@
 from datetime import datetime
+from math import isfinite
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+
+from app.params import Int32
+
+# NaN/Infinity survive Python's json module in both directions, so a non-finite
+# measurement would be stored and then serialised back as a bare `NaN` token
+# that strict JSON parsers reject and `json.dumps` refuses to emit at all —
+# every later read of that run's stream becomes a 500. Rejecting them at ingest
+# is the only boundary that can.
+FiniteFloat = Annotated[float, Field(allow_inf_nan=False)]
+
+
+def _reject_nul(text: str) -> str:
+    """Postgres text and `jsonb` strings cannot hold a NUL, but JSON can encode
+    one as `\\u0000`, so it arrives here and fails at the insert instead."""
+    if "\x00" in text:
+        raise ValueError("text must not contain NUL characters")
+    return text
+
+
+def _reject_unstorable(payload: dict) -> dict:
+    """`jsonb` has no NaN or Infinity, so `json.dumps` emitting a bare token for
+    one is an unparseable write, not a stored value — the same reason
+    FiniteFloat exists, one level down inside a caller-supplied object. NUL is
+    rejected for the same reason it is in a plain text column."""
+    stack: list[object] = [payload]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, float) and not isfinite(node):
+            raise ValueError("JSON payload must not contain NaN or Infinity")
+        if isinstance(node, str):
+            _reject_nul(node)
+        elif isinstance(node, dict):
+            stack.extend(node.keys())
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return payload
+
+
+Text = Annotated[str, AfterValidator(_reject_nul)]
+JsonObject = Annotated[dict, AfterValidator(_reject_unstorable)]
 
 
 class RunCreate(BaseModel):
-    platform: str
+    platform: Text
     source_type: Literal["real", "sim"]
-    config_json: dict | None = None
-    git_commit: str | None = None
+    config_json: JsonObject | None = None
+    git_commit: Text | None = None
 
 
 class GroundTruthEndPose(BaseModel):
-    x: float
-    y: float
-    z: float
+    x: FiniteFloat
+    y: FiniteFloat
+    z: FiniteFloat
 
 
 class RunSummaryOut(BaseModel):
@@ -46,23 +88,17 @@ class RunOut(BaseModel):
     ground_truth_end_pose_json: dict | None
 
 
-# NaN/Infinity survive Python's json module in both directions, so a non-finite
-# `t` would be stored and then serialised back as a bare `NaN` token that strict
-# JSON parsers reject. Rejecting it here is the only boundary that can.
-OffsetSeconds = Annotated[float, Field(allow_inf_nan=False)]
-
-
 class PoseRecord(BaseModel):
-    seq: int
-    t: OffsetSeconds
-    x: float
-    y: float
-    z: float
-    qw: float
-    qx: float
-    qy: float
-    qz: float
-    cov_json: dict | None = None
+    seq: Int32
+    t: FiniteFloat
+    x: FiniteFloat
+    y: FiniteFloat
+    z: FiniteFloat
+    qw: FiniteFloat
+    qx: FiniteFloat
+    qy: FiniteFloat
+    qz: FiniteFloat
+    cov_json: JsonObject | None = None
 
 
 class PoseBatchCreate(BaseModel):
@@ -71,14 +107,14 @@ class PoseBatchCreate(BaseModel):
 
 
 class ImuRecord(BaseModel):
-    seq: int
-    t: OffsetSeconds
-    ax: float
-    ay: float
-    az: float
-    gx: float
-    gy: float
-    gz: float
+    seq: Int32
+    t: FiniteFloat
+    ax: FiniteFloat
+    ay: FiniteFloat
+    az: FiniteFloat
+    gx: FiniteFloat
+    gy: FiniteFloat
+    gz: FiniteFloat
 
 
 class ImuBatchCreate(BaseModel):
@@ -87,11 +123,11 @@ class ImuBatchCreate(BaseModel):
 
 
 class TtcRecord(BaseModel):
-    seq: int
-    t: OffsetSeconds
-    object_id: str
-    ttc_seconds: float
-    bbox_json: dict | None = None
+    seq: Int32
+    t: FiniteFloat
+    object_id: Text
+    ttc_seconds: FiniteFloat
+    bbox_json: JsonObject | None = None
 
 
 class TtcBatchCreate(BaseModel):
@@ -100,11 +136,11 @@ class TtcBatchCreate(BaseModel):
 
 
 class FpgaMetricRecord(BaseModel):
-    seq: int
-    t: OffsetSeconds
-    stage: str
-    latency_us: float
-    throughput_mbps: float
+    seq: Int32
+    t: FiniteFloat
+    stage: Text
+    latency_us: FiniteFloat
+    throughput_mbps: FiniteFloat
 
 
 class FpgaMetricBatchCreate(BaseModel):
@@ -113,13 +149,13 @@ class FpgaMetricBatchCreate(BaseModel):
 
 
 class FrameRecord(BaseModel):
-    seq: int
-    t: OffsetSeconds
-    frame_path: str | None = None
+    seq: Int32
+    t: FiniteFloat
+    frame_path: Text | None = None
     blob_ref: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
-    width: int
-    height: int
-    exposure_ms: float | None = None
+    width: Int32
+    height: Int32
+    exposure_ms: FiniteFloat | None = None
 
 
 class FrameBatchCreate(BaseModel):
@@ -174,8 +210,8 @@ class FrameOut(BaseModel):
     t: float
     frame_path: str | None
     blob_ref: str
-    width: int
-    height: int
+    width: Int32
+    height: Int32
     exposure_ms: float | None
 
 
