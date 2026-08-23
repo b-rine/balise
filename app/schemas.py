@@ -6,6 +6,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.params import Int32
 
+# NaN/Infinity survive Python's json module in both directions, so a non-finite
+# measurement would be stored and then serialised back as a bare `NaN` token
+# that strict JSON parsers reject and `json.dumps` refuses to emit at all —
+# every later read of that run's stream becomes a 500. Rejecting them at ingest
+# is the only boundary that can.
+FiniteFloat = Annotated[float, Field(allow_inf_nan=False)]
+
 
 class RunCreate(BaseModel):
     platform: str
@@ -15,9 +22,9 @@ class RunCreate(BaseModel):
 
 
 class GroundTruthEndPose(BaseModel):
-    x: float
-    y: float
-    z: float
+    x: FiniteFloat
+    y: FiniteFloat
+    z: FiniteFloat
 
 
 class RunSummaryOut(BaseModel):
@@ -48,22 +55,16 @@ class RunOut(BaseModel):
     ground_truth_end_pose_json: dict | None
 
 
-# NaN/Infinity survive Python's json module in both directions, so a non-finite
-# `t` would be stored and then serialised back as a bare `NaN` token that strict
-# JSON parsers reject. Rejecting it here is the only boundary that can.
-OffsetSeconds = Annotated[float, Field(allow_inf_nan=False)]
-
-
 class PoseRecord(BaseModel):
     seq: Int32
-    t: OffsetSeconds
-    x: float
-    y: float
-    z: float
-    qw: float
-    qx: float
-    qy: float
-    qz: float
+    t: FiniteFloat
+    x: FiniteFloat
+    y: FiniteFloat
+    z: FiniteFloat
+    qw: FiniteFloat
+    qx: FiniteFloat
+    qy: FiniteFloat
+    qz: FiniteFloat
     cov_json: dict | None = None
 
 
@@ -74,13 +75,13 @@ class PoseBatchCreate(BaseModel):
 
 class ImuRecord(BaseModel):
     seq: Int32
-    t: OffsetSeconds
-    ax: float
-    ay: float
-    az: float
-    gx: float
-    gy: float
-    gz: float
+    t: FiniteFloat
+    ax: FiniteFloat
+    ay: FiniteFloat
+    az: FiniteFloat
+    gx: FiniteFloat
+    gy: FiniteFloat
+    gz: FiniteFloat
 
 
 class ImuBatchCreate(BaseModel):
@@ -90,9 +91,9 @@ class ImuBatchCreate(BaseModel):
 
 class TtcRecord(BaseModel):
     seq: Int32
-    t: OffsetSeconds
+    t: FiniteFloat
     object_id: str
-    ttc_seconds: float
+    ttc_seconds: FiniteFloat
     bbox_json: dict | None = None
 
 
@@ -103,10 +104,10 @@ class TtcBatchCreate(BaseModel):
 
 class FpgaMetricRecord(BaseModel):
     seq: Int32
-    t: OffsetSeconds
+    t: FiniteFloat
     stage: str
-    latency_us: float
-    throughput_mbps: float
+    latency_us: FiniteFloat
+    throughput_mbps: FiniteFloat
 
 
 class FpgaMetricBatchCreate(BaseModel):
@@ -116,12 +117,12 @@ class FpgaMetricBatchCreate(BaseModel):
 
 class FrameRecord(BaseModel):
     seq: Int32
-    t: OffsetSeconds
+    t: FiniteFloat
     frame_path: str | None = None
     blob_ref: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
     width: Int32
     height: Int32
-    exposure_ms: float | None = None
+    exposure_ms: FiniteFloat | None = None
 
 
 class FrameBatchCreate(BaseModel):
