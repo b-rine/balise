@@ -15,30 +15,43 @@ from app.params import Int32
 FiniteFloat = Annotated[float, Field(allow_inf_nan=False)]
 
 
-def _reject_non_finite(payload: dict) -> dict:
+def _reject_nul(text: str) -> str:
+    """Postgres text and `jsonb` strings cannot hold a NUL, but JSON can encode
+    one as `\\u0000`, so it arrives here and fails at the insert instead."""
+    if "\x00" in text:
+        raise ValueError("text must not contain NUL characters")
+    return text
+
+
+def _reject_unstorable(payload: dict) -> dict:
     """`jsonb` has no NaN or Infinity, so `json.dumps` emitting a bare token for
     one is an unparseable write, not a stored value — the same reason
-    FiniteFloat exists, one level down inside a caller-supplied object."""
+    FiniteFloat exists, one level down inside a caller-supplied object. NUL is
+    rejected for the same reason it is in a plain text column."""
     stack: list[object] = [payload]
     while stack:
         node = stack.pop()
         if isinstance(node, float) and not isfinite(node):
             raise ValueError("JSON payload must not contain NaN or Infinity")
-        if isinstance(node, dict):
+        if isinstance(node, str):
+            _reject_nul(node)
+        elif isinstance(node, dict):
+            stack.extend(node.keys())
             stack.extend(node.values())
         elif isinstance(node, list):
             stack.extend(node)
     return payload
 
 
-JsonObject = Annotated[dict, AfterValidator(_reject_non_finite)]
+Text = Annotated[str, AfterValidator(_reject_nul)]
+JsonObject = Annotated[dict, AfterValidator(_reject_unstorable)]
 
 
 class RunCreate(BaseModel):
-    platform: str
+    platform: Text
     source_type: Literal["real", "sim"]
     config_json: JsonObject | None = None
-    git_commit: str | None = None
+    git_commit: Text | None = None
 
 
 class GroundTruthEndPose(BaseModel):
@@ -112,7 +125,7 @@ class ImuBatchCreate(BaseModel):
 class TtcRecord(BaseModel):
     seq: Int32
     t: FiniteFloat
-    object_id: str
+    object_id: Text
     ttc_seconds: FiniteFloat
     bbox_json: JsonObject | None = None
 
@@ -125,7 +138,7 @@ class TtcBatchCreate(BaseModel):
 class FpgaMetricRecord(BaseModel):
     seq: Int32
     t: FiniteFloat
-    stage: str
+    stage: Text
     latency_us: FiniteFloat
     throughput_mbps: FiniteFloat
 
@@ -138,7 +151,7 @@ class FpgaMetricBatchCreate(BaseModel):
 class FrameRecord(BaseModel):
     seq: Int32
     t: FiniteFloat
-    frame_path: str | None = None
+    frame_path: Text | None = None
     blob_ref: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
     width: Int32
     height: Int32
