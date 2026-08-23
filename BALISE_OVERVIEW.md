@@ -132,7 +132,7 @@ GET /runs/{id}/summary                        (stats; drift gated on declared gr
 - **Storage**: Postgres + TimescaleDB, DigitalOcean droplet (reuse the credits/setup from Veille if it's still standing)
 - **Blob storage**: DigitalOcean Spaces (S3-compatible), for frame bytes
 - **Ingest client**: Python, with local SQLite buffering
-- **Auth**: single API key required on every route except `GET /health`, which stays open so external uptime monitors can hit it — this is your own data, not a shared service, don't over-invest here
+- **Auth**: single API key required on every data route except `GET /health`, which stays open so external uptime monitors can hit it — this is your own data, not a shared service, don't over-invest here. Two surfaces sit outside the header by design: the web UI (stretch goal, below) uses a session cookie, and FastAPI's schema routes (`/openapi.json`, `/docs`, `/redoc`) stay open — they describe shapes, not data
 
 ## Non-Goals for v1
 

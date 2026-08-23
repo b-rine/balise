@@ -56,7 +56,7 @@ GET /runs/{id}/summary                        (stats; drift gated on declared gr
 
 **Timestamp policy.** Every record's `t` field is a *monotonic offset in seconds since the run started* (the Jetson's own clock, `time.monotonic()`) — never a wall-clock timestamp. `runs.started_at` holds the one wall-clock timestamp for the whole run; any consumer that needs wall-clock time computes `started_at + t`. This sidesteps clock skew between the Jetson and the server entirely, since nothing ever compares the two clocks' wall-clock readings directly. A separate `received_at` column (set server-side, at insert time) exists purely as the TimescaleDB hypertable partitioning column — it has to increase monotonically across the *whole* table, which `t` can't do (`t` resets to ~0 at the start of every run). `t` and `received_at` are solving two different problems and are never interchangeable.
 
-`t` must be finite. A negative offset is legal — a record may legitimately predate the instant `started_at` was stamped — but `NaN`, `±Infinity`, and out-of-range literals like `1e999` are rejected with `422`. They are refused at ingest rather than on read because a stored non-finite `t` serialises to a bare `NaN` token, which is not valid JSON: the record would be accepted and then break every query that returned it.
+Every ingested number must be finite — `t` and every measurement alike. A negative `t` is legal (a record may legitimately predate the instant `started_at` was stamped), but `NaN`, `±Infinity`, and out-of-range literals like `1e999` are rejected with `422`, including inside `cov_json`, `bbox_json`, and `config_json`. They are refused at ingest rather than on read because a stored non-finite value serialises to a bare `NaN` token, which is not valid JSON: the record would be accepted and then break every query that returned it. For the same reason — the value cannot survive the round trip — text fields reject the NUL character, and integers outside the range of the column they fill (`seq`, `width`, `height`, and the `after` cursors) are rejected rather than handed to the driver.
 
 **Idempotent batched writes.** Every ingest batch carries a client-generated `batch_id` (UUID), assigned once and never regenerated on retry. A small `ingest_batches` ledger table (not a per-row constraint on the stream tables — TimescaleDB hypertable unique constraints must include the partitioning column, which `batch_id` doesn't) enforces the actual idempotency: `INSERT INTO ingest_batches (...) ON CONFLICT (run_id, stream, batch_id) DO NOTHING RETURNING batch_id`. A returned row means this is a new batch and its records get inserted; no returned row means the batch was already processed, so the API skips inserting anything and still returns success. This is what makes it safe for the ingest client to buffer a batch locally on a network drop and blindly resend it once connectivity returns — the server silently no-ops the duplicate instead of double-inserting.
 
@@ -77,7 +77,7 @@ uvicorn app.main:app --reload
 
 The blob settings are required, not optional. `BLOB_BACKEND` defaults to `s3` so that a real deployment cannot silently store frame bytes in ephemeral container storage, and the app validates the configured backend in its lifespan startup handler — so without them `uvicorn` exits immediately with `missing required S3 blob settings: ...`. Both roots must be on the same filesystem: local blobs are published with `os.replace`, which fails across mounts.
 
-`GET http://localhost:8000/health` should return `{"status":"ok"}` with no API key. Every other route requires an `X-API-Key` header matching `API_KEY` in `.env` (see `.env.example`; defaults to `balise-dev-key` for local dev only).
+`GET http://localhost:8000/health` should return `{"status":"ok"}` with no API key. Every other API route requires an `X-API-Key` header matching `API_KEY` in `.env` (see `.env.example`; defaults to `balise-dev-key` for local dev only). Two surfaces are deliberately outside that header: the web UI under `/ui` authenticates with a session cookie instead, and FastAPI's schema routes (`/openapi.json`, `/docs`, `/redoc`) are open — they describe the API's shape, expose no data, and the same schema is public in this repo.
 
 `docker compose up -d` (no service name) additionally starts the containerised `app`, which uses the `s3` backend by default and will exit at boot unless the `BLOB_S3_*` variables are set — see [`DEPLOY.md`](./DEPLOY.md).
 
@@ -215,7 +215,7 @@ source .venv/bin/activate
 pytest -v
 ```
 
-The suite runs against the Compose database and truncates between tests, so it needs exclusive use of it — running two suites against the same database concurrently produces phantom failures. It covers the API, the ingest client's buffering and retry behaviour, both blob backends (S3 via `moto`), and an Alembic up/down/up cycle on a throwaway database.
+The suite runs against the Compose database and truncates between tests, so it needs exclusive use of it — running two suites against the same database concurrently produces phantom failures. It covers the API, the ingest client's buffering and retry behaviour, both blob backends (S3 via `moto`), an Alembic up/down/up cycle on a throwaway database, and the internal consistency of the deployment and Grafana provisioning files.
 
 ## Deploying
 
