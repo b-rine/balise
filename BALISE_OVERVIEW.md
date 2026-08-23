@@ -137,7 +137,7 @@ GET /runs/{id}/summary                        (stats; drift gated on declared gr
 ## Non-Goals for v1
 
 Naming these explicitly so scope doesn't quietly creep:
-- Data retention/downsampling policies — unbounded retention is fine at this scale
+- Data *retention* policies — no rollups, no compression, no expiry; unbounded retention is fine at this scale. Note this is narrower than it once read: query-time downsampling (`bucket_seconds`/`agg` on the per-run stream endpoints) IS built — see `docs/DOWNSAMPLING_PLAN.md`. What stays out of scope is downsampling as a *storage* policy that discards resolution at rest.
 - Multi-tenant auth — single API key is sufficient
 - Delivery guarantees beyond the batch-level idempotency above — sufficient for the actual failure modes here (network drop, retry), not building for arbitrary distributed-systems failure classes
 - Live push/streaming queries — WebSocket live-tail is a stretch goal (below), not core scope
