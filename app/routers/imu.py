@@ -1,11 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
+from app.downsample import AGGREGATES, aggregate_query, decimate_query, raw_query, validate_params
 from app.ingest import claim_batch
 from app.models import ImuSample, Run
-from app.schemas import ImuBatchCreate, ImuOut
+from app.schemas import ImuBatchCreate, ImuBucketOut, ImuOut
 
 router = APIRouter()
 
@@ -27,14 +27,37 @@ async def ingest_imu(
     return {"status": "accepted" if accepted else "duplicate"}
 
 
-@router.get("/runs/{run_id}/imu", response_model=list[ImuOut])
-async def get_imu(run_id: int, t_start: float | None = None, t_end: float | None = None, session: AsyncSession = Depends(get_session)) -> list[ImuSample]:
+@router.get("/runs/{run_id}/imu", response_model=None)
+async def get_imu(
+    run_id: int,
+    t_start: float | None = None,
+    t_end: float | None = None,
+    bucket_seconds: float | None = None,
+    agg: str | None = None,
+    limit: int | None = None,
+    session: AsyncSession = Depends(get_session),
+) -> list[ImuOut] | list[ImuBucketOut]:
     if await session.get(Run, run_id) is None:
         raise HTTPException(status_code=404, detail="run not found")
-    query = select(ImuSample).where(ImuSample.run_id == run_id)
-    if t_start is not None:
-        query = query.where(ImuSample.t >= t_start)
-    if t_end is not None:
-        query = query.where(ImuSample.t <= t_end)
-    result = await session.execute(query.order_by(ImuSample.t))
-    return list(result.scalars().all())
+    validate_params("imu_samples", bucket_seconds, agg, limit)
+    if bucket_seconds is None:
+        result = await session.execute(raw_query(ImuSample, run_id, t_start, t_end, limit))
+        return [ImuOut.model_validate(row) for row in result.scalars()]
+    if agg in AGGREGATES:
+        query = aggregate_query(
+            ImuSample,
+            [ImuSample.ax, ImuSample.ay, ImuSample.az, ImuSample.gx, ImuSample.gy, ImuSample.gz],
+            [],
+            run_id,
+            bucket_seconds,
+            agg,
+            t_start,
+            t_end,
+            limit,
+        )
+        result = await session.execute(query)
+        return [ImuBucketOut.model_validate(row) for row in result.mappings()]
+    result = await session.execute(
+        decimate_query(ImuSample, run_id, bucket_seconds, agg, t_start, t_end, limit)
+    )
+    return [ImuOut.model_validate(row) for row in result.scalars()]

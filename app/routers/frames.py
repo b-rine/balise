@@ -3,6 +3,7 @@ from sqlalchemy import any_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
+from app.downsample import decimate_query, raw_query, validate_params
 from app.ingest import claim_batch
 from app.models import Blob, FrameMeta, Run
 from app.schemas import FrameBatchCreate, FrameOut
@@ -41,14 +42,23 @@ async def ingest_frames(
     return {"status": "accepted"}
 
 
-@router.get("/runs/{run_id}/frames", response_model=list[FrameOut])
-async def get_frames(run_id: int, t_start: float | None = None, t_end: float | None = None, session: AsyncSession = Depends(get_session)) -> list[FrameMeta]:
+@router.get("/runs/{run_id}/frames", response_model=None)
+async def get_frames(
+    run_id: int,
+    t_start: float | None = None,
+    t_end: float | None = None,
+    bucket_seconds: float | None = None,
+    agg: str | None = None,
+    limit: int | None = None,
+    session: AsyncSession = Depends(get_session),
+) -> list[FrameOut]:
     if await session.get(Run, run_id) is None:
         raise HTTPException(status_code=404, detail="run not found")
-    query = select(FrameMeta).where(FrameMeta.run_id == run_id)
-    if t_start is not None:
-        query = query.where(FrameMeta.t >= t_start)
-    if t_end is not None:
-        query = query.where(FrameMeta.t <= t_end)
-    result = await session.execute(query.order_by(FrameMeta.t))
-    return list(result.scalars().all())
+    validate_params("frame_meta", bucket_seconds, agg, limit)
+    query = (
+        raw_query(FrameMeta, run_id, t_start, t_end, limit)
+        if bucket_seconds is None
+        else decimate_query(FrameMeta, run_id, bucket_seconds, agg, t_start, t_end, limit)
+    )
+    result = await session.execute(query)
+    return [FrameOut.model_validate(row) for row in result.scalars()]

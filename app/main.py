@@ -1,11 +1,14 @@
 import os
 import time
 from contextlib import asynccontextmanager
+from math import isfinite
 from pathlib import Path
 from typing import AsyncIterator
 
 from fastapi import Depends, FastAPI, Request, Response
-from fastapi.responses import RedirectResponse
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.auth import require_api_key
@@ -75,6 +78,18 @@ app.include_router(fpga_metrics.router, dependencies=[Depends(require_api_key)])
 app.include_router(frames.router, dependencies=[Depends(require_api_key)])
 app.include_router(blobs.router, dependencies=[Depends(require_api_key)])
 app.include_router(ui.router)
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error_handler(request: Request, exc: RequestValidationError) -> Response:
+    """A validation error echoes the value it rejected, and `json.dumps` refuses
+    to emit `inf`/`nan` — so rejecting a non-finite `t` would render as a 500
+    instead of the 422 it is. Stringify those floats and nothing else."""
+    encoder = {float: lambda value: value if isfinite(value) else repr(value)}
+    return JSONResponse(
+        status_code=422,
+        content={"detail": jsonable_encoder(exc.errors(), custom_encoder=encoder)},
+    )
 
 
 @app.exception_handler(NotAuthenticated)
