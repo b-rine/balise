@@ -157,7 +157,6 @@ class DbFacts:
     batch_counts: dict[tuple[int, str, uuid.UUID], tuple[int, int]] = field(default_factory=dict)
     # only for sampled batches: full per-row values
     sampled_rows: dict[tuple[int, str, uuid.UUID], list[dict[str, Any]]] = field(default_factory=dict)
-    sampled_keys: set[tuple[int, str, uuid.UUID]] = field(default_factory=set)
     nonfinite: list[tuple[str, int, str, float]] = field(default_factory=list)
     blobs: dict[str, BlobRow] = field(default_factory=dict)
     frame_refs: set[str] = field(default_factory=set)
@@ -434,14 +433,10 @@ async def gather_db_facts(dsn: str, sample: set[tuple[int, str, uuid.UUID]] | No
                     )
                     for row in detail:
                         key = (row["run_id"], stream, row["batch_id"])
-                        facts.sampled_keys.add(key)
                         record = _decode(stream, row)
                         record["seq"] = row["seq"]
                         record["id"] = row["id"]
                         facts.sampled_rows.setdefault(key, []).append(record)
-                    facts.sampled_keys.update(
-                        (key[0], stream, key[2]) for key in (sample or set()) if key[1] == stream
-                    )
 
                 float_cols = spec["floats"]
                 offenders = await conn.fetch(
@@ -1190,6 +1185,9 @@ class Harness:
     async def op_blob(self, rng: random.Random) -> None:
         """Concurrent identical-byte PUTs, deliberately with different content
         types, overlapped with GET/HEAD so the publish window is exercised."""
+        if rng.random() < self.args.abort_rate:
+            await self.op_abort(rng)
+            return
         if self.payload_pool and rng.random() < self.args.dup_blob_rate:
             payload = rng.choice(self.payload_pool)
             copies = rng.randrange(2, 5)
@@ -1799,7 +1797,6 @@ def _baseline() -> tuple[Any, ...]:
         ledger={key},
         batch_counts={key: (2, 2)},
         sampled_rows={key: [_pose_row(0, 0.0), _pose_row(1, 1.0)]},
-        sampled_keys={key},
         blobs={SELFTEST_REF: BlobRow(len(SELFTEST_BYTES), "image/jpeg")},
         frame_refs={SELFTEST_REF},
     )
