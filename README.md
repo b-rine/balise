@@ -180,7 +180,7 @@ and frame streams support decimation only. For example:
 GET /runs/42/imu?t_start=0&t_end=60&bucket_seconds=0.1&agg=mean&limit=1000
 ```
 
-Fetching frame bytes back is the same content-addressed key: `GET /blobs/{blob_ref}` streams them, `HEAD` checks existence without transferring.
+Fetching frame bytes back is the same content-addressed key: `GET /blobs/{blob_ref}` streams them, `HEAD` checks existence without transferring. A blob exists once its upload has committed, and not before: `GET`, `HEAD` and frame ingest all read existence from the same committed row, so an upload that is still in flight — or whose bytes landed but whose commit never did — is a `404` on every one of them rather than a `200` on some.
 
 ## Configuration
 
@@ -289,8 +289,8 @@ GET  /runs/{id}/fpga_metrics?t_start=&t_end=&bucket_seconds=&agg=&limit=
 GET  /ttc?ttc_seconds_lt=&run_id=&after=     # cross-run filter
 
 PUT  /blobs/{blob_ref}               # 204; 400 digest mismatch; 413 too large; 422 malformed ref
-GET  /blobs/{blob_ref}               # 200; 404 if missing; 422 malformed ref
-HEAD /blobs/{blob_ref}               # 200; 404 if missing; 422 malformed ref
+GET  /blobs/{blob_ref}               # 200; 404 until the upload commits; 422 malformed ref
+HEAD /blobs/{blob_ref}               # 200; 404 until the upload commits; 422 malformed ref
 
 GET  /health                         # no API key required
 ```
