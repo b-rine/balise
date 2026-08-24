@@ -213,7 +213,7 @@ def _exists(readers: dict[str, object]) -> set[bool]:
 async def test_publish_window_is_invisible_to_every_reader(client):
     """`LOCK TABLE blobs IN EXCLUSIVE MODE` from another connection parks a PUT
     between publishing its bytes and committing its row, which is the only
-    window in which the two could ever disagree. Existence is read from the
+    window in which the readers could ever disagree. Existence is read from the
     row, and the row commits last, so all three readers agree throughout."""
     body = b"visibility window"
     ref = blob_ref(body)
