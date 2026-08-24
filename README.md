@@ -217,6 +217,52 @@ pytest -v
 
 The suite runs against the Compose database and truncates between tests, so it needs exclusive use of it — running two suites against the same database concurrently produces phantom failures. It covers the API, the ingest client's buffering and retry behaviour, both blob backends (S3 via `moto`), an Alembic up/down/up cycle on a throwaway database, and the internal consistency of the deployment and Grafana provisioning files.
 
+## Soak testing
+
+The suite above is deterministic and single-threaded. The properties that only
+exist under concurrent load — the idempotency ledger under simultaneous retries
+of one `batch_id`, the blob spool under simultaneous identical-byte uploads,
+reads running against tables that are being written — are covered by a separate
+harness, `scripts/soak.py`. It is a CLI tool, not a test: it is not collected by
+`pytest` and never runs in CI.
+
+It creates its own scratch database and blob roots, starts a real
+`uvicorn app.main:app` against them, drives it over real HTTP from many
+concurrent workers, and repeatedly checks eight system invariants — reading the
+whole database for one pass inside a single read-only `REPEATABLE READ` snapshot,
+so that ordinary in-flight commits cannot masquerade as corruption. It exits
+non-zero on any invariant violation or any 5xx, and drops everything it created.
+
+```bash
+docker compose up -d db
+.venv/bin/python scripts/soak.py --duration-seconds 300 --concurrency 24
+```
+
+Useful flags: `--runs`, `--sealed-runs`, `--retry-rate` (fraction of batches
+deliberately re-sent with the same `batch_id`, concurrently), `--dup-blob-rate`
+(fraction of blob PUTs re-uploaded as simultaneous identical bytes),
+`--abort-rate` (fraction of PUTs disconnected mid-body), `--seed`, `--fail-fast`.
+
+Two commands prove the harness can actually fail, which is the only thing that
+makes a clean run mean anything:
+
+```bash
+.venv/bin/python scripts/soak.py --self-test              # planted violations, in memory
+.venv/bin/python scripts/soak.py --duration-seconds 10 \
+    --inject-fault corrupt-blob                            # negative control, real stack
+```
+
+`--self-test` feeds every checker a hand-built violation and a clean control, and
+fails if any planted violation goes uncaught. `--inject-fault` damages the
+scratch database or blob root after the load phase and requires the specific
+named check to report it — `dup-records`, `truncate-batch`, `mutate-record`,
+`orphan-ledger`, `orphan-records`, `dup-seq`, `nan-t`, `corrupt-blob`,
+`shrink-blob`, `delete-blob-file`, `spool-leak`, `dangling-frame-ref`.
+
+The invariants, why each one is checkable without racing the check, and the
+independent review the design went through are in
+[`docs/SOAK_PLAN.md`](./docs/SOAK_PLAN.md).
+
 ## Deploying
 
 See [`DEPLOY.md`](./DEPLOY.md) for provisioning a droplet, wiring up a real API key, and pointing the Jetson client at the deployed instance.
