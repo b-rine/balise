@@ -271,6 +271,25 @@ PUTs that carry different content types, and the report prints what it observed.
 A wrong *byte* payload here is a hard I4 violation; a surprising content type is
 reported for judgement.
 
+**Observed, and reproduced deterministically.** A 300-second soak saw 24 GETs
+return `application/octet-stream` for objects whose PUTs had all sent a real
+media type. Holding `LOCK TABLE blobs IN EXCLUSIVE MODE` stalls a PUT precisely
+between its `os.replace` and its `INSERT`, and in that window:
+
+| request | during the window | after it |
+| --- | --- | --- |
+| `GET /blobs/{ref}` | `200`, correct bytes, `application/octet-stream` | `200`, `image/jpeg` |
+| `HEAD /blobs/{ref}` | `200` | `200` |
+| `POST /runs/{id}/frames` naming the ref | `422` missing blob | accepted |
+
+So `/blobs` and `/frames` disagree about whether a blob exists for as long as
+the PUT's commit takes, and the media type a reader gets depends on when it
+asks. The bytes are never wrong — that is what content addressing guarantees and
+what I4 asserts — so this is a metadata-visibility gap, not corruption, and it is
+reported rather than treated as an invariant breach. Closing it is a contract
+decision (insert the row before publishing, or make `GET`/`HEAD` require the row
+and 404 without it), not something the harness should assume.
+
 ### Cheap extras from the docs
 
 - `BALISE_OVERVIEW.md` Component 3: across *all* sends of one `batch_id`,
