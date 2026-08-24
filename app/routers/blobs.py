@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import logging
 import re
 import uuid
 from pathlib import Path
@@ -17,6 +18,7 @@ from app.models import Blob
 
 
 router = APIRouter(prefix="/blobs", tags=["blobs"])
+logger = logging.getLogger(__name__)
 _BLOB_REF_RE = re.compile(r"sha256:[0-9a-f]{64}\Z")
 _DEFAULT_CONTENT_TYPE = "application/octet-stream"
 
@@ -74,6 +76,21 @@ async def put_blob(
         await asyncio.to_thread(spool_path.unlink, missing_ok=True)
 
 
+async def _published_stat(blob_ref: str, session: AsyncSession, store: BlobStore) -> tuple[str, int]:
+    """The committed `blobs` row is what "exists" means (D15) — it is the last
+    step of a publish, so every reader flips at the same instant. The row is
+    necessary but not sufficient: a stale row whose object is gone still 404s
+    (D6), and only the log distinguishes that from an unknown ref."""
+    content_type = await session.scalar(select(Blob.content_type).where(Blob.blob_ref == blob_ref))
+    if content_type is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="blob not found")
+    blob_stat = await store.stat(blob_ref)
+    if blob_stat is None:
+        logger.warning("blobs row %s names an object the store does not hold", blob_ref)
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="blob not found")
+    return content_type, blob_stat.size_bytes
+
+
 @router.get("/{blob_ref}")
 async def get_blob(
     blob_ref: str,
@@ -81,25 +98,20 @@ async def get_blob(
     store: BlobStore = Depends(get_blob_store),
 ) -> StreamingResponse:
     _validate_blob_ref(blob_ref)
-    blob_stat = await store.stat(blob_ref)
-    if blob_stat is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="blob not found")
-
-    content_type = await session.scalar(select(Blob.content_type).where(Blob.blob_ref == blob_ref))
+    content_type, size_bytes = await _published_stat(blob_ref, session, store)
     return StreamingResponse(
         store.get_stream(blob_ref),
-        media_type=content_type or _DEFAULT_CONTENT_TYPE,
-        headers={"Content-Length": str(blob_stat.size_bytes)},
+        media_type=content_type,
+        headers={"Content-Length": str(size_bytes)},
     )
 
 
 @router.head("/{blob_ref}")
 async def head_blob(
     blob_ref: str,
+    session: AsyncSession = Depends(get_session),
     store: BlobStore = Depends(get_blob_store),
 ) -> Response:
     _validate_blob_ref(blob_ref)
-    blob_stat = await store.stat(blob_ref)
-    if blob_stat is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="blob not found")
-    return Response(headers={"Content-Length": str(blob_stat.size_bytes)})
+    _, size_bytes = await _published_stat(blob_ref, session, store)
+    return Response(headers={"Content-Length": str(size_bytes)})

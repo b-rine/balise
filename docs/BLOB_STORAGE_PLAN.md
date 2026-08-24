@@ -146,15 +146,15 @@ Spooling, atomic publication, and temp-file placement are D7's; the cap and the 
 ### D10 — Concurrency and crash recovery
 
 - **Concurrent PUT of the same digest.** Both succeed. Local: temp-file-plus-atomic-rename means the loser's rename replaces identical bytes. S3: last write wins with identical bytes. The row insert is `ON CONFLICT (blob_ref) DO NOTHING`.
-- **Object exists, row missing** (crash between write and insert, or an orphan from D3). A subsequent PUT of the same digest re-inserts the row and heals it. `GET` serves the object regardless of the row.
-- **Row exists, object missing.** Not self-healing — see D6.
+- **Object exists, row missing** (crash between write and insert, or an orphan from D3). A subsequent PUT of the same digest re-inserts the row and heals it. The object is **not** readable meanwhile — D15 made the row the existence authority for every reader, and revision 8 records why serving it was worse than hiding it.
+- **Row exists, object missing.** Not self-healing — see D6. `GET`/`HEAD` still 404, because the row is necessary but never sufficient (D15).
 - **Client disconnect mid-upload.** The temp file is removed; no row is written.
 
 ### D11 — Retrieval proxied through Balise
 
 `GET /blobs/{blob_ref}` streams the bytes behind the existing `require_api_key`. Étiquette then needs one Balise API key and no object-storage credentials, and the backend stays swappable without changing the cross-service contract. Presigned URLs are the obvious v2 move if proxying becomes the bottleneck; at one-Jetson scale it is not.
 
-`content_type` is served from the stored row when one exists, and falls back to `application/octet-stream` when it does not. The fallback is required rather than cosmetic: D10 deliberately permits an object-without-row state and promises `GET` works throughout it, so making the media type depend on that row would contradict the retrieval guarantee in exactly the crash case D10 exists to describe.
+`content_type` is served from the stored row, which D15 makes a precondition for the response existing at all — so there is nothing left for a read-path fallback to cover. `application/octet-stream` survives only as the PUT-side default for a request that sends no `Content-Type` (D12). Revisions 3-7 required a read-path fallback because D10 promised `GET` worked in the object-without-row state; D15 withdrew that promise, and revision 8 records why.
 
 ### D12 — `content_type` is set once by the first successful row insert
 
@@ -179,6 +179,27 @@ Ordering is a convention the client cannot fully enforce (it cannot know a ref e
 Consequence, stated plainly: **an offline Jetson records no frames**, where today it buffers frame metadata. This is a smaller regression than it appears. Today's buffered offline frames carry a `blob_ref` naming bytes that were never stored anywhere, so they are already unusable by Étiquette; the change converts a silent failure into a visible one at capture time.
 
 Durable client-side buffering of image bytes is genuinely useful and genuinely a different problem (size, eviction, disk pressure on the Jetson). It is out of scope here and is the most likely thing to want next.
+
+### D15 — The committed `blobs` row is the single definition of "exists"
+
+`GET`, `HEAD`, and `POST /runs/{id}/frames` all decide existence from the `blobs` row. `GET`/`HEAD` 404 without one; `/frames` 422s without one, as it already did.
+
+**The defect this closes.** D3 orders a publish as: spool, write the object, insert the row, commit. Existence was read from two different places — `GET`/`HEAD` from `store.stat()`, `/frames` from the row — so between the object write and the row's commit the API asserted both that the blob existed and that it did not. Holding `LOCK TABLE blobs IN EXCLUSIVE MODE` from a second connection parks a PUT exactly there, and in that window `GET` returned `200` with the correct bytes and `application/octet-stream`, `HEAD` returned `200`, and `/frames` returned `422 missing_blob_refs` for the same ref at the same instant. A 300-second soak at concurrency 16 recorded 24 occurrences, so this was ordinary-load behaviour, not an artifact of the lock.
+
+**Why the row and not the object.** A publish has several steps and only its last one can serve as the visibility switch; gating on any earlier step necessarily exposes everything between that step and the end. The row's commit is last, and it is a transaction, so it is also the only step that flips atomically for concurrent readers. Reading existence from the object gates on the second-to-last step, which is why the window existed. **Inverting the order instead — insert first, then write — was rejected outright:** it is exactly the failure D3 exists to prevent, trading a transient visibility gap for a permanently committed row naming bytes that were never stored, and it would break D10's concurrent-PUT and crash cases as well.
+
+**This does not weaken D6.** D6 says a row means "Balise successfully wrote this object at some point," not "the object exists now." D15 makes the row *necessary*, and D6 continues to deny that it is *sufficient*: `GET`/`HEAD` still `stat` the object after finding the row and still 404 when it is gone. D6 named that 404 as the symptom to watch for, so it now also emits a log line, which is the only thing distinguishing it from an unknown ref — the status and body are deliberately identical, since telling an unauthenticated-by-ref caller which of the two it hit discloses storage state for nothing.
+
+**Three consequences, accepted deliberately.**
+
+1. *Orphan objects (D3) become unreachable through the API.* This costs nothing that was reachable in practice. `/frames` requires the row, so no committed `frame_meta` row can ever reference an orphan; nothing points at one, and the only way to ask for one is to have computed its digest independently. Re-PUTting the same bytes still heals the row and restores it (D10), so recovery is unchanged. The pre-D15 behaviour was not orphan *visibility* in any useful sense — it was a reader disagreeing with the ingest path.
+2. *A restored or rebuilt database with intact blob storage makes every blob unreadable.* Naming this is the point: it is a real regression in that scenario and it is accepted. It is narrower than it looks, because `frame_meta` lives in the same database, so a restore that loses `blobs` normally loses the metadata naming those refs too — leaving nothing that knows which digests to ask for. It bites on a *partial* restore, where `blobs` is lost and `frame_meta` survives, and the D6 reconciliation job (still out of scope) is the correct remedy: walking the store to rebuild rows is now a recovery procedure rather than a nice-to-have.
+3. *The blob API's contract is now "existence" as Balise defines it, not "bytes happen to be on disk."* That is the honest description of what the endpoint always meant to say.
+
+**What was rejected.** Keeping filesystem existence and making `/frames` agree by `HEAD`-ing the store per ref reintroduces exactly the cost D6 exists to avoid — a 100-frame batch becomes 100 round trips to Spaces on the ingest hot path — and leaves `content_type` dependent on when a reader asks. Serving the bytes during the window with some out-of-band signal (an extra header, a `409`, a `202`) adds a third state every caller must handle and still leaves the three endpoints disagreeing.
+
+**One disagreement remains, and it is not new.** In the stale-row state (row present, object gone) `/frames` accepts a ref that `GET`/`HEAD` 404s. That is D6's known, non-self-healing hole, reachable only by deleting an object out from under the service — never by any interleaving the code itself can produce. D15 makes every code-producible state agree; closing the last one is the reconciliation job's job.
+
 
 ## Schema change
 
@@ -233,7 +254,7 @@ Existing `frame_meta` rows carry arbitrary `blob_ref` strings (`frames/run-1/000
 
 **Blob API.** 1. Upload then retrieve returns identical bytes. 2. Digest/body mismatch → 400, nothing stored. 3. Malformed ref → 422. 4. Re-upload → success, one row, object unchanged, `content_type` unchanged from the first upload (D12). 5. `HEAD` missing → 404, existing → 200. 6. `GET` missing → 404. 7. Unauthenticated on each route → 401. 8. Oversized body → 413 with nothing stored, tested with accurate, absent, and *understated* `Content-Length` (D9). 9. Local sharding: two blobs differing in the first byte land in different directories.
 
-**Concurrency and healing (D10).** 10. Two concurrent PUTs of the same digest both succeed, one row. 11. Object present with row deleted → PUT heals the row; `GET` works throughout.
+**Concurrency and healing (D10).** 10. Two concurrent PUTs of the same digest both succeed, one row. 11. Object present with row deleted → `GET`/`HEAD` 404 until a PUT heals the row (D15), then serve normally. 11b. Row present with object deleted → `GET`/`HEAD` 404 (D6). 11c. A PUT parked between its object write and its row commit by `LOCK TABLE blobs IN EXCLUSIVE MODE` from a second connection → `GET`, `HEAD` and `POST /runs/{id}/frames` give the same answer inside the window and after it (D15).
 
 **Frame ingest (D4).** 12. Batch referencing an uploaded blob → 202, unchanged behavior. 13. Batch referencing a missing blob → 422, and — counted by the ledger's real composite key `(run_id, stream='frames', batch_id)` — the stream filter is required, since `ingest_batches` is keyed on all three and the existing suite already proves the same run/batch IDs under different streams are legitimately distinct rows — zero `frame_meta` rows **and zero `ingest_batches` rows** — the second assertion is what proves the gate rolled back. 14. Rejected, then blob uploaded, then the *same* `batch_id` reposted → 202 with records inserted. This is the real regression test for D4: it fails if the rollback does not happen. 15. A committed batch reposted after its blob row is deleted → `duplicate`, not `422` — the case validation-first would have broken.
 
@@ -269,6 +290,16 @@ Step 4 is the risky one: it changes an existing endpoint's contract and touches 
 ## Changelog
 
 Recorded so the same mistakes are not reintroduced.
+
+### Revision 8 (blob publish-visibility window)
+
+The soak harness recorded 24 GETs returning `application/octet-stream` for objects whose PUTs had all sent a real media type, which turned out to be the visible edge of a contract inconsistency rather than a metadata quirk: `GET`/`HEAD` read existence from the filesystem while `/frames` read it from the database, so for the length of a PUT's commit the API asserted a blob both existed and did not.
+
+- **D15 added.** The committed `blobs` row is now the single definition of existence for all three readers. The write path is untouched — D3's ordering is the reason the fix had to be on the read side.
+- **D10 and D11 corrected rather than quietly overridden.** D10's "`GET` serves the object regardless of the row" and D11's "the fallback is required rather than cosmetic" were deliberate, reasoned positions taken in revision 3, and D15 reverses both. The argument that justified them — that D10 permits an object-without-row state and promised retrieval through it — was sound given filesystem-based existence; it stops holding the moment existence is defined by the row. The `application/octet-stream` fallback remains only where D12 always needed it, on a PUT with no `Content-Type`.
+- **The regression test parks a real PUT in the window.** `LOCK TABLE blobs IN EXCLUSIVE MODE` from a second connection blocks the row insert while the object is already published; the test asserts `GET`, `HEAD` and `/frames` return the same answer both inside the window and after it. It fails against the pre-D15 code with the exact disagreement above and no sleeps anywhere — the store signals publication through an event, and the lock, not timing, holds the window open.
+- **The existing object-without-row test was inverted on purpose.** It asserted `GET` returns `200` with `application/octet-stream` for an orphan; it now asserts `404` from both `GET` and `HEAD`, and still proves the PUT heals the row. That assertion was the old contract, so keeping it would have meant keeping the bug.
+- **Codex review, before implementation.** It confirmed the row commit is genuinely the last publish event in both backends, so no reverse window opens, and that no caller depends on filesystem-based existence: the ingest client has no `HEAD`-then-skip path (`upload_blob` always PUTs), and the soak's racing `GET` only counts a `200`-with-octet-stream, so a `404` there is silently correct. It also pointed out that the stale-row disagreement survives and that `HEAD` needed the session dependency it did not previously take.
 
 ### Revision 7 (post-implementation audit)
 
