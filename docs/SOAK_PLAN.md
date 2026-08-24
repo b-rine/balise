@@ -254,41 +254,47 @@ count.
 ### I4b — `blob_visibility` (observation, not an assertion)
 
 `PUT /blobs` publishes the file with `os.replace` *before* it commits the
-`blobs` row, while `GET`/`HEAD` decide existence from the filesystem alone
-(`store.stat`) and read `content_type` from the database. Three consequences are
-observable and are *recorded and reported*, not asserted, because the identity
-contract Balise actually states is about bytes and not about metadata:
+`blobs` row. Existence is read from that committed row by every reader (D15),
+so the publish is invisible until it commits; what remains observable is
+*recorded and reported*, not asserted, because the identity contract Balise
+actually states is about bytes and not about metadata:
 
-- a `GET` racing a `PUT` can serve correct, digest-verified bytes for a row that
-  is not committed yet, and will label them `application/octet-stream` because
-  its `content_type` lookup finds nothing;
 - two concurrent identical-byte PUTs carrying *different* `Content-Type` headers
   both return 204, and `ON CONFLICT DO NOTHING` persists whichever insert won —
   which need not be the one whose file publication won.
+
+The `blob-read-before-metadata` counter stays as a regression detector: it fires
+on a `GET` that returns 200 with `application/octet-stream` for a ref no PUT
+labelled that way, which under D15 cannot happen and would mean existence had
+drifted back onto the filesystem.
 
 The `blob` op deliberately overlaps GET/HEAD with simultaneous identical-byte
 PUTs that carry different content types, and the report prints what it observed.
 A wrong *byte* payload here is a hard I4 violation; a surprising content type is
 reported for judgement.
 
-**Observed, and reproduced deterministically.** A 300-second soak saw 24 GETs
-return `application/octet-stream` for objects whose PUTs had all sent a real
-media type. Holding `LOCK TABLE blobs IN EXCLUSIVE MODE` stalls a PUT precisely
-between its `os.replace` and its `INSERT`, and in that window:
+**Observed, reproduced deterministically, and since closed.** A 300-second soak
+saw 24 GETs return `application/octet-stream` for objects whose PUTs had all
+sent a real media type. Holding `LOCK TABLE blobs IN EXCLUSIVE MODE` stalls a
+PUT precisely between its `os.replace` and its `INSERT`, and in that window:
 
-| request | during the window | after it |
+| request | during the window (before D15) | after it |
 | --- | --- | --- |
 | `GET /blobs/{ref}` | `200`, correct bytes, `application/octet-stream` | `200`, `image/jpeg` |
 | `HEAD /blobs/{ref}` | `200` | `200` |
 | `POST /runs/{id}/frames` naming the ref | `422` missing blob | accepted |
 
-So `/blobs` and `/frames` disagree about whether a blob exists for as long as
-the PUT's commit takes, and the media type a reader gets depends on when it
-asks. The bytes are never wrong — that is what content addressing guarantees and
-what I4 asserts — so this is a metadata-visibility gap, not corruption, and it is
-reported rather than treated as an invariant breach. Closing it is a contract
-decision (insert the row before publishing, or make `GET`/`HEAD` require the row
-and 404 without it), not something the harness should assume.
+So `/blobs` and `/frames` disagreed about whether a blob existed for as long as
+the PUT's commit took, and the media type a reader got depended on when it
+asked. The bytes were never wrong — that is what content addressing guarantees
+and what I4 asserts — so the harness reported it rather than treating it as an
+invariant breach, and left the contract decision to the plan.
+
+D15 made that decision: the committed row is the only definition of existence,
+so `GET` and `HEAD` now 404 through the window that `/frames` already 422'd
+through. The same lock technique is a regression test in `tests/test_blobs_api.py`,
+and a 120-second soak at concurrency 16 with `--dup-blob-rate 0.35` reports zero
+violations and zero `blob-read-before-metadata` occurrences.
 
 ### Cheap extras from the docs
 
