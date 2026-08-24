@@ -23,7 +23,7 @@ jobs:
         run: docker compose up -d --wait db
 
       - name: Install
-        run: pip install -e ".[dev]"
+        run: pip install -r requirements.lock -e ".[dev]"
 
       - name: Migrate
         run: alembic upgrade head
