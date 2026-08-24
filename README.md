@@ -65,7 +65,7 @@ Every ingested number must be finite — `t` and every measurement alike. A nega
 ```bash
 docker compose up -d db
 python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+pip install -r requirements.lock -e ".[dev]"    # reproducible install; what CI uses
 alembic upgrade head
 cat >> .env <<'EOF'
 BLOB_BACKEND=local
