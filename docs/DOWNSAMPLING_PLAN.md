@@ -205,12 +205,17 @@ unbounded raw query remains available and remains the caller's responsibility;
 alone leaves the choice up to the plan, and the same query can return different
 rows on different runs.
 
+**The raw path orders by `(t, id)` as well**, for the same reason: once `limit`
+(D5) can truncate an unbucketed read, `ORDER BY t` alone lets PostgreSQL return
+any subset of the rows tied on the cut-off `t`.
+
 **Empty buckets are absent, not gap-filled.** A bucket with no rows produces no
 row. Gap-filling would require choosing an interpolation policy (and, on the
 Timescale path, `time_bucket_gapfill`); absence is honest and a client that
 wants a fixed-width series can reconstruct it from `bucket_seconds`.
 
-**Ordering is by bucket start ascending**, matching the raw endpoints' `ORDER BY t`.
+**Ordering is by bucket start ascending**, matching the raw endpoints'
+`ORDER BY t, id`.
 
 ## D7 — One shared implementation, not five copies
 
