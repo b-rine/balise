@@ -53,7 +53,11 @@ def raw_query(
     t_end: float | None,
     limit: int | None,
 ) -> Select:
-    query = _range_query(select(model), model, run_id, t_start, t_end).order_by(model.t)
+    # `(t, id)`, not `t` alone: rows can share a `t`, so with `limit` the tie
+    # decides which subset comes back — see D6 in docs/DOWNSAMPLING_PLAN.md.
+    query = _range_query(select(model), model, run_id, t_start, t_end).order_by(
+        model.t, model.id
+    )
     if limit is not None:
         query = query.limit(limit)
     return query
