@@ -65,7 +65,7 @@ async def build_run_summary(session: AsyncSession, run: Run) -> RunSummaryOut:
         mean_hz_by_stream[stream] = mean_hz(count, t_min, t_max)
 
     pose_rows = await session.execute(
-        select(Pose.x, Pose.y, Pose.z).where(Pose.run_id == run.id).order_by(Pose.t)
+        select(Pose.x, Pose.y, Pose.z).where(Pose.run_id == run.id).order_by(Pose.t, Pose.id)
     )
     points = [(x, y, z) for x, y, z in pose_rows.all()]
 

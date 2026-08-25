@@ -65,7 +65,7 @@ async def run_detail(request: Request, run_id: RunId, session: AsyncSession = De
         raise HTTPException(status_code=404, detail="run not found")
     summary = await build_run_summary(session, run)
     pose_rows = await session.execute(
-        select(Pose.t, Pose.x, Pose.y, Pose.z).where(Pose.run_id == run_id).order_by(Pose.t)
+        select(Pose.t, Pose.x, Pose.y, Pose.z).where(Pose.run_id == run_id).order_by(Pose.t, Pose.id)
     )
     poses = [{"t": t, "x": x, "y": y, "z": z} for t, x, y, z in pose_rows.all()]
     return templates.TemplateResponse(
