@@ -28,6 +28,8 @@ Balise is the telemetry backbone of a set of sibling services:
 | [`etiquette`](https://github.com/b-rine/etiquette) | Reads `frame_meta.blob_ref` and fetches frame bytes through `GET /blobs/{ref}` to auto-label them. Its sealed-snapshot reproducibility depends on Balise never reusing or overwriting a `blob_ref`. |
 | [`escadrille`](https://github.com/b-rine/escadrille) | Fleet agents carry a `balise_run_id` on ack/complete, so a mission's execution is tied to the telemetry it produced. |
 | [`forge`](https://github.com/b-rine/forge), [`entrepot`](https://github.com/b-rine/entrepot) | Siblings in the same portfolio rather than runtime dependencies — the same scheduler/feature-store muscle applied to a synthetic domain. |
+| [`phare`](https://github.com/b-rine/phare) | A Go second implementation of the same ingest contract, conformance-proven by mirage's suite. |
+| [`reprise`](https://github.com/b-rine/reprise) | Replays stored Balise runs as live Kafka streams, leaning on `t`'s monotonic-offset design. |
 
 Nothing here calls out to those services; the coupling runs the other way, which is why the blob contract (content-addressed, never overwritten) is treated as a hard interface rather than an implementation detail.
 
