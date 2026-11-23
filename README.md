@@ -64,10 +64,12 @@ Every ingested number must be finite — `t` and every measurement alike. A nega
 
 ## Running locally
 
+CI installs from `uv.lock`, enforced by `uv sync --locked`.
+
 ```bash
 docker compose up -d db
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.lock -e ".[dev]"    # reproducible install; what CI uses
+uv sync --extra dev
+source .venv/bin/activate
 alembic upgrade head
 cat >> .env <<'EOF'
 BLOB_BACKEND=local
