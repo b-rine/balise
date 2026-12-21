@@ -3,7 +3,7 @@ name = "balise"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
-    "fastapi>=0.167.0",
+    "fastapi>=0.168.3",
     "uvicorn[standard]>=0.56.0",
     "sqlalchemy[asyncio]>=2.1.10",
     "asyncpg>=0.32.0",
@@ -11,13 +11,13 @@ dependencies = [
     "pydantic-settings>=2.16.4",
     "httpx>=0.29.0",
     "jinja2>=3.1.6",
-    "python-multipart>=0.0.34",
+    "python-multipart>=0.0.36",
     "itsdangerous>=2.2.0",
-    "boto3>=1.44.23",
+    "boto3>=1.45.3",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=9.2.0", "pytest-asyncio>=1.5.0", "moto[s3]>=5.2.7", "pyyaml>=6.0.4"]
+dev = ["pytest>=9.2.0", "pytest-asyncio>=1.5.0", "moto[s3]>=5.2.7", "pyyaml>=6.0.5"]
 
 [build-system]
 requires = ["setuptools>=84.2.1"]
