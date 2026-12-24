@@ -18,6 +18,7 @@ datasources:
     isDefault: true
     editable: false
     jsonData:
+      database: balise
       sslmode: disable
       postgresVersion: 1600
       timescaledb: true

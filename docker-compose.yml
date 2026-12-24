@@ -42,7 +42,7 @@ services:
       - balise_blob_data:/var/lib/balise/blobs
 
   grafana:
-    image: grafana/grafana:latest
+    image: grafana/grafana:13.4.1
     environment:
       GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-balise-grafana-ro}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}

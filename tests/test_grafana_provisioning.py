@@ -51,3 +51,11 @@ def test_every_dashboard_datasource_uid_is_provisioned():
         referenced = _referenced_uids(json.loads(path.read_text()))
         assert referenced, f"{path} references no datasource"
         assert referenced <= provisioned, f"{path} references unprovisioned datasources: {referenced - provisioned}"
+
+
+def test_grafana_timescale_database():
+    services = yaml.safe_load(Path("docker-compose.yml").read_text())["services"]
+    assert services["grafana"]["image"] == "grafana/grafana:13.4.1"
+    config = yaml.safe_load((DATASOURCE_DIR / "timescale.yml").read_text())
+    datasource, = config["datasources"]
+    assert datasource["jsonData"]["database"] == "balise"
