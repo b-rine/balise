@@ -56,7 +56,7 @@ def test_module_import_with_incomplete_s3_config_does_not_raise():
 
 
 def test_missing_spool_root_raises_during_lifespan_on_either_backend(monkeypatch, tmp_path):
-    """D7: every upload spools, so an s3 deployment with perfect credentials and
+    """Every upload spools, so an s3 deployment with perfect credentials and
     no spool root cannot accept a byte."""
     monkeypatch.setattr(settings, "blob_backend", "s3")
     monkeypatch.setattr(settings, "blob_spool_root", None)
@@ -123,7 +123,7 @@ def test_local_backend_rejects_a_spool_root_on_another_filesystem(monkeypatch, t
 
 
 def test_lifespan_sweeps_only_stale_spool_files(monkeypatch, tmp_path):
-    """D7: the sweep is prefix-and-age scoped so pointing the spool root at a
+    """The sweep is prefix-and-age scoped so pointing the spool root at a
     shared directory cannot delete somebody else's files."""
     spool_root = tmp_path / "sweep-spool"
     spool_root.mkdir()

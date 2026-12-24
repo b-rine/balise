@@ -27,11 +27,9 @@ class Run(Base):
 class IngestBatch(Base):
     """Idempotency ledger: one row per accepted ingest batch.
 
-    An ordinary (non-hypertable) table, so a plain composite
-    PRIMARY KEY (run_id, stream, batch_id) works — see BALISE_OVERVIEW.md
-    Component 3 for why the stream tables below can't carry this constraint
-    themselves once they're hypertables, and why batch_id alone isn't a safe
-    conflict target across runs/streams.
+    An ordinary table lets the primary key omit received_at, which a
+    hypertable would require and which changes on retry. Scope batch_id
+    to the run and stream so unrelated batches can reuse the same UUID.
     """
 
     __tablename__ = "ingest_batches"
@@ -58,9 +56,8 @@ class Blob(Base):
 class Pose(Base):
     """`id` + `received_at` form a composite primary key because TimescaleDB
     requires unique/primary-key constraints on a hypertable to include the
-    partitioning column. `id` still comes from one sequence per table, so it
-    stays globally unique on its own — safe for Étiquette (a separate
-    service/database) to use as a stable single-column reference.
+    partitioning column. One sequence generates IDs across all chunks of
+    the table, so readers can refer to a pose by its ID alone.
     """
 
     __tablename__ = "poses"

@@ -77,10 +77,10 @@ async def put_blob(
 
 
 async def _published_stat(blob_ref: str, session: AsyncSession, store: BlobStore) -> tuple[str, int]:
-    """The committed `blobs` row is what "exists" means (D15) — it is the last
+    """The committed `blobs` row is what "exists" means — it is the last
     step of a publish, so every reader flips at the same instant. The row is
     necessary but not sufficient: a stale row whose object is gone still 404s
-    (D6), and only the log distinguishes that from an unknown ref."""
+    and only the log distinguishes that from an unknown ref."""
     content_type = await session.scalar(select(Blob.content_type).where(Blob.blob_ref == blob_ref))
     if content_type is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="blob not found")

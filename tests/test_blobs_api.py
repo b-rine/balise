@@ -158,7 +158,7 @@ async def test_successful_upload_leaves_no_spool_file_on_a_copying_backend(clien
 async def test_object_without_row_is_invisible_and_put_heals(client, db_session):
     """An orphan object -- bytes published by a PUT whose row never committed --
     is unreachable, the same answer `/frames` gives for it. Re-PUTting the same
-    bytes still heals the row and restores it, which is what D10 relies on."""
+    bytes restores the missing row and makes the object readable again."""
     body = b"healing"
     ref = blob_ref(body)
     await client.put(f"/blobs/{ref}", content=body, headers={"Content-Type": "image/png"})
@@ -176,7 +176,7 @@ async def test_object_without_row_is_invisible_and_put_heals(client, db_session)
 
 
 async def test_row_without_object_still_returns_404(client):
-    """The row is necessary but not sufficient (D6): a row outliving its object
+    """The row is necessary but not sufficient: a row outliving its object
     is not self-healing and must not become a 200 with a truncated body."""
     body = b"stale row"
     ref = blob_ref(body)

@@ -38,7 +38,7 @@ def test_upload_blob_returns_ref_that_head_confirms_exists(tmp_path):
 )
 def test_upload_blob_classifies_permanent_and_transient_failures(tmp_path, status_code, expected):
     """A 413/422 upload can never clear by retrying; raising a plain retryable
-    TransportError for it invites the same hot loop D13 closed for batches."""
+    TransportError for it invites the same hot loop that blocking prevents for batches."""
     http_client = httpx.Client(
         transport=httpx.MockTransport(lambda request: httpx.Response(status_code, text="nope")),
         base_url="http://test",

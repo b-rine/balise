@@ -3,7 +3,7 @@
 
 Drives a real `uvicorn app.main:app` over real HTTP against a dedicated scratch
 database, under sustained concurrent load, and continuously asserts the system
-invariants documented in docs/SOAK_PLAN.md.
+invariants documented in docs/SOAK.md.
 
 This is a CLI tool, not a pytest test: it lives outside the collection path and
 must never join the suite.
@@ -739,7 +739,7 @@ def _same(got: Any, want: Any) -> bool:
 
 
 def bucket_start(t: float, width: float) -> float:
-    """Mirror of app/downsample.py's D2 bucket expression: floor in exact
+    """Mirror of app/downsample.py's bucket expression: floor in exact
     decimal, cast back to float once."""
     from decimal import Decimal, ROUND_FLOOR
 
@@ -865,7 +865,7 @@ def check_decimation_is_real(
     stream: str, raw: list[dict[str, Any]], decimated: list[dict[str, Any]], width: float, agg: str
 ) -> tuple[list[Violation], int]:
     """Decimation returns whole, unmodified rows -- one per non-empty bucket,
-    chosen deterministically by (t, id) per D6."""
+    chosen deterministically by (t, id) to break timestamp ties."""
     check = "I7.decimation_is_real"
     grouped: dict[float, list[dict[str, Any]]] = defaultdict(list)
     for row in raw:
@@ -1098,14 +1098,14 @@ class Harness:
         run_id = await self.create_run(f"sealed-{index}")
         counts: dict[str, int] = {}
 
-        # D2 boundary: t = 0.3 / 0.7 with bucket_seconds=0.1 must land in their
+        # Decimal boundary: t = 0.3 / 0.7 with bucket_seconds=0.1 must land in their
         # own buckets, which the naive double-precision expression gets wrong.
         imu_ts = [round(0.05 * i, 2) for i in range(40)] + [0.3, 0.7, -0.05]
         imu = [make_record("imu", rng, seq, t) for seq, t in enumerate(imu_ts)]
         await self.send_batch(run_id, "imu", imu)
         counts["imu"] = len(imu)
 
-        # deliberate ties on t, so D6's (t, id) tiebreak is exercised
+        # deliberate ties on t, so the (t, id) tiebreak is exercised
         pose_ts = [round(0.05 * i, 2) for i in range(20)] + [0.35, 0.35, 0.35, -0.05]
         poses = [make_record("poses", rng, seq, t) for seq, t in enumerate(pose_ts)]
         await self.send_batch(run_id, "poses", poses)
@@ -1404,7 +1404,7 @@ class Harness:
             if repeat is not None and repeat.status_code == 200 and repeat.json() != decimated.json():
                 self.stats.violations.append(
                     Violation("I7.decimation_is_real",
-                              "identical decimation queries returned different rows (D6)",
+                              "identical decimation queries returned different rows",
                               ((stream, agg, width),), 1)
                 )
 
@@ -2142,10 +2142,10 @@ def self_test() -> int:
     log_violations, _, _ = check_server_log("ValueError: Out of range float values\n")
     expect("I8/unexpected-exception-in-log", log_violations, "I8.no_5xx")
 
-    # -- D2 bucket arithmetic --------------------------------------------
+    # -- Decimal bucket arithmetic --------------------------------------------
     for t, width, want in ((0.3, 0.1, 0.3), (0.7, 0.1, 0.7), (-0.05, 0.1, -0.1), (0.35, 0.05, 0.35)):
         if bucket_start(t, width) != want:
-            failures.append(f"D2/bucket({t}, {width}) = {bucket_start(t, width)}, wanted {want}")
+            failures.append(f"bucket({t}, {width}) = {bucket_start(t, width)}, wanted {want}")
         else:
             passed += 1
 
