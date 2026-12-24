@@ -24,7 +24,7 @@ services:
       SESSION_HTTPS_ONLY: ${SESSION_HTTPS_ONLY:-false}
       GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-balise-grafana-ro}
       BLOB_BACKEND: ${BLOB_BACKEND:-s3}
-      BLOB_SPOOL_ROOT: /var/lib/balise/spool
+      BLOB_SPOOL_ROOT: /var/lib/balise/blobs/.spool
       BLOB_LOCAL_ROOT: /var/lib/balise/blobs
       BLOB_S3_ENDPOINT_URL: ${BLOB_S3_ENDPOINT_URL:-}
       BLOB_S3_BUCKET: ${BLOB_S3_BUCKET:-}
@@ -38,7 +38,6 @@ services:
       db:
         condition: service_healthy
     volumes:
-      - balise_blob_spool:/var/lib/balise/spool
       - balise_blob_data:/var/lib/balise/blobs
 
   grafana:
@@ -58,5 +57,4 @@ services:
 
 volumes:
   balise_pg_data:
-  balise_blob_spool:
   balise_blob_data:

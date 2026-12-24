@@ -50,6 +50,7 @@ def test_docker_compose_defines_blob_configuration_and_volumes():
         "MAX_BLOB_BYTES",
     ):
         assert setting in content
-    assert "balise_blob_spool:/var/lib/balise/spool" in content
-    assert "\n  balise_blob_spool:\n" in content
-    assert "balise_blob_data:/var/lib/balise/blobs" in content
+    assert "BLOB_LOCAL_ROOT: /var/lib/balise/blobs\n" in content
+    assert "BLOB_SPOOL_ROOT: /var/lib/balise/blobs/.spool\n" in content
+    assert "balise_blob_data:/var/lib/balise/blobs\n" in content
+    assert "balise_blob_spool" not in content
