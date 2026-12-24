@@ -9,7 +9,7 @@ def test_only_api_can_override_loopback_port_binding():
     assert ports == {
         "db": ["127.0.0.1:5432:5432"],
         "app": ["${APP_BIND:-127.0.0.1}:8000:8000"],
-        "grafana": ["127.0.0.1:3000:3000"],
+        "grafana": ["127.0.0.1:${GRAFANA_PORT:-3000}:3000"],
     }
 
 
