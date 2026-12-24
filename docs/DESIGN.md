@@ -51,9 +51,11 @@ records still in memory. Before sending, it saves each batch in SQLite.
 Reopen the same `buffer_path` and start the client to retry pending batches.
 The default file is `balise_buffer_run{run_id}.sqlite` in the working directory.
 
-Network errors, server errors, 408 and 429 leave the batch pending for retry.
-Other 4xx responses mark it `blocked` in `pending_batches`. Inspect
-`last_error` there. The sender skips blocked batches and continues with others.
+A batch leaves the queue only when the server answers 202. A 4xx response other
+than 408 or 429 marks it `blocked` in `pending_batches`, and the sender skips it.
+Anything else, including a network error or a redirect, leaves it pending for
+retry. Both cases store the reason in `last_error`. The client logs each kind at
+most once a minute.
 
 `stop()` stages remaining records and waits for the sender. If the sender
 is still busy after the join timeout, it returns. Otherwise it tries pending

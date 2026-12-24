@@ -1,6 +1,8 @@
 import hashlib
+import logging
 import re
 import threading
+import time
 import uuid
 
 import httpx
@@ -9,12 +11,16 @@ from balise_client.buffer import SqliteBatchBuffer
 from balise_client.transport import (
     PermanentTransportError,
     TransportError,
-    error_for_status,
+    error_for_request,
+    error_for_response,
     post_batch,
 )
 
+logger = logging.getLogger(__name__)
+
 STREAM_NAMES = ("poses", "imu", "ttc", "fpga_metrics", "frames")
 SHA256_BLOB_REF_PATTERN = re.compile(r"sha256:[0-9a-f]{64}")
+WARNING_INTERVAL_S = 60.0
 
 
 class IngestClient:
@@ -45,6 +51,7 @@ class IngestClient:
         self._stop_event = threading.Event()
         self._wake_event = threading.Event()
         self._flush_thread: threading.Thread | None = None
+        self._next_warning_at: dict[str, float] = {}
 
     def start(self) -> None:
         self._flush_thread = threading.Thread(target=self._flush_loop, daemon=True)
@@ -123,9 +130,9 @@ class IngestClient:
                 f"/blobs/{blob_ref}", content=data, headers={"Content-Type": content_type}
             )
         except httpx.HTTPError as exc:
-            raise TransportError(str(exc)) from exc
+            raise error_for_request(exc) from exc
         if response.status_code != 204:
-            raise error_for_status(response.status_code, response.text)
+            raise error_for_response(response)
         return blob_ref
 
     def _record(self, stream: str, fields: dict) -> None:
@@ -163,7 +170,16 @@ class IngestClient:
                 post_batch(self._http_client, run_id, stream, batch_id, records)
             except PermanentTransportError as exc:
                 self._buffer.mark_blocked(uuid.UUID(batch_id), str(exc))
+                self._warn("blocked", batch_id, exc)
                 continue
-            except TransportError:
+            except TransportError as exc:
+                self._buffer.record_error(uuid.UUID(batch_id), str(exc))
+                self._warn("still queued, will retry", batch_id, exc)
                 continue
             self._buffer.mark_sent(uuid.UUID(batch_id))
+
+    def _warn(self, outcome: str, batch_id: str, exc: TransportError) -> None:
+        now = time.monotonic()
+        if now >= self._next_warning_at.get(outcome, now):
+            self._next_warning_at[outcome] = now + WARNING_INTERVAL_S
+            logger.warning("batch %s %s: %s", batch_id, outcome, exc)

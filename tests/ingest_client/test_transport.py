@@ -48,3 +48,12 @@ def test_post_batch_only_accepts_202(status_code):
     )
     with pytest.raises(TransportError):
         post_batch(client, run_id=1, stream="poses", batch_id="abc", records=[{"seq": 0, "t": 0.0}])
+
+
+def test_transport_error_names_an_exception_that_has_no_message():
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.PoolTimeout("", request=request)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://test")
+    with pytest.raises(TransportError, match="PoolTimeout"):
+        post_batch(client, run_id=1, stream="poses", batch_id="abc", records=[{"seq": 0, "t": 0.0}])
