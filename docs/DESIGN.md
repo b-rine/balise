@@ -73,6 +73,10 @@ Balise commits a `blobs` row after storing the bytes. Repeating a PUT can
 rewrite the same bytes. The first committed row keeps its media type.
 Balise does not decode images.
 
+Use a dedicated spool directory. At startup, Balise deletes files matching
+`spool-*` that were last modified more than an hour ago, and it cannot tell
+whether another worker is still writing them.
+
 For a new frame batch, one database query checks all references. A missing
 row rolls back the claim. A duplicate skips this lookup. The check avoids
 a storage request per frame, so a stale row can admit a frame whose bytes

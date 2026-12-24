@@ -44,7 +44,8 @@ flowchart LR
 Start in a fresh Balise checkout with Docker Compose, uv, Python 3.12, Git and curl.
 
 ```bash
-BLOB_BACKEND=local docker compose up -d --build
+cp .env.example .env
+docker compose up -d --build
 curl -fsS --retry 60 --retry-all-errors --retry-delay 1 --retry-max-time 60 --max-time 2 http://127.0.0.1:8000/health
 ```
 
