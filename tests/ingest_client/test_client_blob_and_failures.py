@@ -34,7 +34,12 @@ def test_upload_blob_returns_ref_that_head_confirms_exists(tmp_path):
 
 @pytest.mark.parametrize(
     ("status_code", "expected"),
-    [(413, PermanentTransportError), (422, PermanentTransportError), (503, TransportError)],
+    [
+        (307, TransportError),
+        (413, PermanentTransportError),
+        (422, PermanentTransportError),
+        (503, TransportError),
+    ],
 )
 def test_upload_blob_classifies_permanent_and_transient_failures(tmp_path, status_code, expected):
     """A 413/422 upload can never clear by retrying; raising a plain retryable

@@ -38,3 +38,13 @@ def test_post_batch_raises_transport_error_on_404():
     client = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://test")
     with pytest.raises(TransportError):
         post_batch(client, run_id=1, stream="poses", batch_id="abc", records=[{"seq": 0, "t": 0.0}])
+
+
+@pytest.mark.parametrize("status_code", [200, 307])
+def test_post_batch_only_accepts_202(status_code):
+    client = httpx.Client(
+        transport=httpx.MockTransport(lambda request: httpx.Response(status_code)),
+        base_url="http://test",
+    )
+    with pytest.raises(TransportError):
+        post_batch(client, run_id=1, stream="poses", batch_id="abc", records=[{"seq": 0, "t": 0.0}])
