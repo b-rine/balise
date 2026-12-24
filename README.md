@@ -42,6 +42,7 @@ flowchart LR
 ## Quick start
 
 Start in a fresh Balise checkout with Docker Compose, uv, Python 3.12, Git and curl.
+Ports 3000, 5432 and 8000 must be free. If 3000 is taken, add `GRAFANA_PORT=3300` to `.env` after the first command and open Grafana on that port.
 
 ```bash
 cp .env.example .env
@@ -49,7 +50,7 @@ docker compose up -d --build
 curl -fsS --retry 60 --retry-all-errors --retry-delay 1 --retry-max-time 60 --max-time 2 http://127.0.0.1:8000/health
 ```
 
-Once health returns `{"status":"ok"}`, run the bundled loop scenario. Skip the clone if you already have Mirage alongside Balise.
+Once health returns `{"status":"ok"}`, run the bundled loop scenario. Skip the clone if you already have Mirage alongside Balise. The run takes about a minute and prints nothing until it finishes.
 
 ```bash
 git clone https://github.com/b-rine/mirage.git ../mirage
@@ -61,7 +62,10 @@ cd -
 ```
 
 Open [the run browser](http://127.0.0.1:8000/ui/login) with `balise-dev-key`.
-Sign in to [Grafana](http://127.0.0.1:3000) with `admin` / `admin` and select **Balise Overview**.
+Sign in to [Grafana](http://127.0.0.1:3000) with `admin` / `admin`, skip the password prompt and open **Dashboards > Balise Overview**.
+Its time-to-collision (TTC) panel stays empty because Mirage sends no TTC data.
+
+`docker compose down` stops everything and keeps the telemetry and blobs.
 
 ## Capture client
 
@@ -126,6 +130,23 @@ Replace the secrets in [the local example](.env.example) before [deployment](DEP
 | `BLOB_BACKEND` | Defaults to `s3`. Use `local` for files. |
 | `MAX_BLOB_BYTES` | Upload limit, default 33554432 bytes |
 | `APP_BIND` | Compose API address, default `127.0.0.1` |
+| `GRAFANA_PORT` | Compose Grafana port on `127.0.0.1`, default `3000` |
+
+Change `API_KEY` and `SESSION_SECRET` before you set `APP_BIND`. Anyone who knows the example session secret can forge a browser login.
+The [example file](.env.example) and [Compose file](docker-compose.yml) list the remaining settings.
+
+## Running outside Docker
+
+Create `.env` as in the quick start and run `uv sync --locked --extra dev`.
+The API then reads its settings from `.env` and stores blobs under `.data/`. It cannot see blobs uploaded to the Docker app.
+If you changed `GRAFANA_DB_PASSWORD`, export it before the migration, which does not read `.env`.
+
+```bash
+docker compose stop app
+docker compose up -d --wait db
+uv run --no-sync alembic upgrade head
+uv run --no-sync uvicorn app.main:app --reload
+```
 
 ## Testing
 

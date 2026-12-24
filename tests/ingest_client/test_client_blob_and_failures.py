@@ -109,6 +109,39 @@ def test_503_batch_is_retried(tmp_path):
     client._buffer.close()
 
 
+def test_redirected_batches_record_why_and_warn_once_a_minute(tmp_path, caplog, monkeypatch):
+    now = 1000.0
+    monkeypatch.setattr("balise_client.client.time.monotonic", lambda: now)
+    db_path = tmp_path / "buffer.sqlite"
+    http_client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                308, headers={"Location": f"https://test{request.url.path}"}
+            )
+        ),
+        base_url="http://test",
+    )
+    client = IngestClient(run_id=1, http_client=http_client, buffer_path=str(db_path), batch_size=1)
+    client.record_pose(t=0.0, x=0.0, y=0.0, z=0.0, qw=1.0, qx=0.0, qy=0.0, qz=0.0)
+    client.record_imu(t=0.0, ax=0.0, ay=0.0, az=0.0, gx=0.0, gy=0.0, gz=0.0)
+
+    client._send_pending()
+    client._send_pending()
+    assert len(caplog.records) == 1
+    now += 60.0
+    client._send_pending()
+    assert len(caplog.records) == 2
+
+    connection = sqlite3.connect(db_path)
+    rows = connection.execute("SELECT status, last_error FROM pending_batches ORDER BY rowid").fetchall()
+    connection.close()
+    assert rows == [
+        ("pending", "unexpected status 308: redirect to https://test/runs/1/poses"),
+        ("pending", "unexpected status 308: redirect to https://test/runs/1/imu"),
+    ]
+    client._buffer.close()
+
+
 def test_record_frame_rejects_malformed_blob_ref_without_buffering(tmp_path):
     http_client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(202)))
     client = IngestClient(

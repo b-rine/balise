@@ -6,7 +6,8 @@ Start with an Ubuntu server with Docker Compose, Git and OpenSSL installed.
 Run the commands on the server. Compose binds the published ports to
 loopback by default. Put a TLS reverse proxy in front of the API on
 `127.0.0.1:8000`, or set `APP_BIND` to a private network address.
-Never send the key over plain HTTP on the internet.
+Never send the key over plain HTTP on the internet. The browser login needs
+HTTPS while `SESSION_HTTPS_ONLY=true`; the API does not.
 
 ## Configure the server
 
@@ -51,6 +52,22 @@ To rotate it, generate a new value with `openssl rand -hex 32`. Run
 `\password balise_ro` at the prompt. Enter the new value twice and quit
 with `\q`. Set `GRAFANA_DB_PASSWORD` in `.env` to match. If Grafana is
 running, apply the change with `docker compose up -d grafana`.
+
+## Open Grafana
+
+```bash
+docker compose up -d grafana
+```
+
+Grafana listens only on the server's loopback address. From your own computer,
+forward the port and leave the command running.
+
+```bash
+ssh -N -L 3300:127.0.0.1:3000 <user>@<server>
+```
+
+Open <http://127.0.0.1:3300> and sign in as `admin` with the
+`GRAFANA_ADMIN_PASSWORD` from the server's `.env`.
 
 ## Check access
 

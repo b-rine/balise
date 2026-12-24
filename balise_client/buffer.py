@@ -63,6 +63,14 @@ class SqliteBatchBuffer:
             self._conn.execute("DELETE FROM pending_batches WHERE batch_id = ?", (str(batch_id),))
             self._conn.commit()
 
+    def record_error(self, batch_id: UUID, error: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE pending_batches SET last_error = ? WHERE batch_id = ? AND last_error IS NOT ?",
+                (error, str(batch_id), error),
+            )
+            self._conn.commit()
+
     def mark_blocked(self, batch_id: UUID, error: str) -> None:
         with self._lock:
             self._conn.execute(
