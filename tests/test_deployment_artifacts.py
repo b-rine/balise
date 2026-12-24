@@ -1,5 +1,17 @@
 from pathlib import Path
 
+import yaml
+
+
+def test_only_api_can_override_loopback_port_binding():
+    services = yaml.safe_load(Path("docker-compose.yml").read_text())["services"]
+    ports = {name: service["ports"] for name, service in services.items() if "ports" in service}
+    assert ports == {
+        "db": ["127.0.0.1:5432:5432"],
+        "app": ["${APP_BIND:-127.0.0.1}:8000:8000"],
+        "grafana": ["127.0.0.1:3000:3000"],
+    }
+
 
 def test_docker_compose_defines_db_and_app_services():
     content = Path("docker-compose.yml").read_text()
