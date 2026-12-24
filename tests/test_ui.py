@@ -140,3 +140,11 @@ async def test_run_detail_requires_session(unauthenticated_client, client):
 
     assert response.status_code == 303
     assert response.headers["location"] == "/ui/login"
+
+
+@pytest.mark.asyncio
+async def test_login_with_non_ascii_key_redirects_back_without_session(unauthenticated_client):
+    response = await unauthenticated_client.post("/ui/login", data={"api_key": "clé"})
+    assert response.status_code == 303
+    assert response.headers["location"] == "/ui/login?error=1"
+    assert "session" not in response.cookies

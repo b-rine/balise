@@ -59,7 +59,7 @@ async def test_non_finite_t_is_rejected_and_nothing_is_stored(client, stream, to
 @pytest.mark.parametrize("stream", STREAMS)
 async def test_negative_t_is_still_accepted(client, stream):
     """Only non-finite values are rejected: a negative offset is legitimate and
-    buckets downward (D4a in docs/DOWNSAMPLING_PLAN.md)."""
+    rounds down to the start of its bucket."""
     run_id = await _create_run(client)
     response = await client.post(
         f"/runs/{run_id}/{stream}",

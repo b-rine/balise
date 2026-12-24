@@ -6,7 +6,7 @@ services:
       POSTGRES_PASSWORD: balise
       POSTGRES_DB: balise
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - balise_pg_data:/var/lib/postgresql/data
     healthcheck:
@@ -24,7 +24,7 @@ services:
       SESSION_HTTPS_ONLY: ${SESSION_HTTPS_ONLY:-false}
       GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-balise-grafana-ro}
       BLOB_BACKEND: ${BLOB_BACKEND:-s3}
-      BLOB_SPOOL_ROOT: /var/lib/balise/spool
+      BLOB_SPOOL_ROOT: /var/lib/balise/blobs/.spool
       BLOB_LOCAL_ROOT: /var/lib/balise/blobs
       BLOB_S3_ENDPOINT_URL: ${BLOB_S3_ENDPOINT_URL:-}
       BLOB_S3_BUCKET: ${BLOB_S3_BUCKET:-}
@@ -33,22 +33,21 @@ services:
       BLOB_S3_SECRET_ACCESS_KEY: ${BLOB_S3_SECRET_ACCESS_KEY:-}
       MAX_BLOB_BYTES: ${MAX_BLOB_BYTES:-33554432}
     ports:
-      - "8000:8000"
+      - "${APP_BIND:-127.0.0.1}:8000:8000"
     depends_on:
       db:
         condition: service_healthy
     volumes:
-      - balise_blob_spool:/var/lib/balise/spool
       - balise_blob_data:/var/lib/balise/blobs
 
   grafana:
-    image: grafana/grafana:latest
+    image: grafana/grafana:13.4.1
     environment:
       GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-balise-grafana-ro}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
       GF_AUTH_ANONYMOUS_ENABLED: "false"
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
@@ -58,5 +57,4 @@ services:
 
 volumes:
   balise_pg_data:
-  balise_blob_spool:
   balise_blob_data:

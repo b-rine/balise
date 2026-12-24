@@ -23,8 +23,8 @@ ALLOWED_AGGREGATIONS = {
 
 def bucket_expression(model: Any, bucket_seconds: float) -> ColumnElement[float]:
     """The bucket key, computed in `numeric` so that widths with a short decimal
-    form (0.1, 0.05, ...) do not land a row one bucket low — see D2 in
-    docs/DOWNSAMPLING_PLAN.md. The width is bound as `numeric` via the float's
+    form (0.1, 0.05, ...) do not land a row one bucket low.
+    The width is bound as `numeric` via the float's
     shortest round-trip repr; binding it as `float8` would hand PostgreSQL a
     15-significant-digit conversion before the exact arithmetic starts."""
     width = literal(Decimal(repr(bucket_seconds)), Numeric)
@@ -54,7 +54,7 @@ def raw_query(
     limit: int | None,
 ) -> Select:
     # `(t, id)`, not `t` alone: rows can share a `t`, so with `limit` the tie
-    # decides which subset comes back — see D6 in docs/DOWNSAMPLING_PLAN.md.
+    # decides which subset comes back.
     query = _range_query(select(model), model, run_id, t_start, t_end).order_by(
         model.t, model.id
     )

@@ -1,5 +1,17 @@
 from pathlib import Path
 
+import yaml
+
+
+def test_only_api_can_override_loopback_port_binding():
+    services = yaml.safe_load(Path("docker-compose.yml").read_text())["services"]
+    ports = {name: service["ports"] for name, service in services.items() if "ports" in service}
+    assert ports == {
+        "db": ["127.0.0.1:5432:5432"],
+        "app": ["${APP_BIND:-127.0.0.1}:8000:8000"],
+        "grafana": ["127.0.0.1:3000:3000"],
+    }
+
 
 def test_docker_compose_defines_db_and_app_services():
     content = Path("docker-compose.yml").read_text()
@@ -38,6 +50,7 @@ def test_docker_compose_defines_blob_configuration_and_volumes():
         "MAX_BLOB_BYTES",
     ):
         assert setting in content
-    assert "balise_blob_spool:/var/lib/balise/spool" in content
-    assert "\n  balise_blob_spool:\n" in content
-    assert "balise_blob_data:/var/lib/balise/blobs" in content
+    assert "BLOB_LOCAL_ROOT: /var/lib/balise/blobs\n" in content
+    assert "BLOB_SPOOL_ROOT: /var/lib/balise/blobs/.spool\n" in content
+    assert "balise_blob_data:/var/lib/balise/blobs\n" in content
+    assert "balise_blob_spool" not in content

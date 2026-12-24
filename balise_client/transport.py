@@ -26,5 +26,5 @@ def post_batch(
         )
     except httpx.HTTPError as exc:
         raise TransportError(str(exc)) from exc
-    if response.status_code >= 400:
+    if response.status_code != 202:
         raise error_for_status(response.status_code, response.text)
