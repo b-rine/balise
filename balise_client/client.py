@@ -1,9 +1,12 @@
 import hashlib
+import json
 import logging
 import re
+import sqlite3
 import threading
 import time
 import uuid
+from collections import deque
 
 import httpx
 
@@ -21,6 +24,36 @@ logger = logging.getLogger(__name__)
 STREAM_NAMES = ("poses", "imu", "ttc", "fpga_metrics", "frames")
 SHA256_BLOB_REF_PATTERN = re.compile(r"sha256:[0-9a-f]{64}")
 WARNING_INTERVAL_S = 60.0
+MAX_UNSTORED_RECORDS = 100_000
+MAX_RECORD_DEPTH = 128
+
+
+def _scalar(value: object) -> int | float | bool | str:
+    item = getattr(value, "item", None)
+    if callable(item) and getattr(value, "ndim", 0) == 0:
+        result = item()
+        if type(result) in (int, float, bool, str):
+            return result
+    raise TypeError(f"unsupported value of type {type(value).__name__}")
+
+
+def _check_depth(container: dict | list, depth: int = 1) -> None:
+    if depth > MAX_RECORD_DEPTH:
+        raise ValueError(f"JSON record exceeds {MAX_RECORD_DEPTH} levels of nesting")
+    values = container.values() if isinstance(container, dict) else container
+    for value in values:
+        if isinstance(value, (dict, list)):
+            _check_depth(value, depth + 1)
+
+
+def _snapshot(fields: dict) -> dict:
+    try:
+        payload = json.dumps(fields, default=_scalar, allow_nan=False, ensure_ascii=False)
+        record = json.loads(payload.encode("utf-8"))
+        _check_depth(record)
+        return record
+    except (ValueError, TypeError, OverflowError, RecursionError) as exc:
+        raise ValueError(f"Record must be finite UTF-8 JSON: {exc}") from exc
 
 
 class IngestClient:
@@ -47,25 +80,48 @@ class IngestClient:
         self._flush_interval_s = flush_interval_s
         self._buffer = SqliteBatchBuffer(buffer_path or f"balise_buffer_run{run_id}.sqlite")
         self._pending_records: dict[str, list[dict]] = {stream: [] for stream in STREAM_NAMES}
+        self._staged: deque[tuple[uuid.UUID, str, list[dict]]] = deque()
+        self._unstored = 0
         self._lock = threading.Lock()
+        # Never taken while holding _lock, so a slow disk only stalls the caller that fills a batch.
+        self._store_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._wake_event = threading.Event()
         self._flush_thread: threading.Thread | None = None
         self._next_warning_at: dict[str, float] = {}
+        self._closed = False
+        # Sent, but still in the buffer because deleting the row failed.
+        self._delivered: set[str] = set()
+        self._blocked: dict[str, str] = {}
 
     def start(self) -> None:
-        self._flush_thread = threading.Thread(target=self._flush_loop, daemon=True)
-        self._flush_thread.start()
+        with self._lock:
+            if self._flush_thread is not None or self._stop_event.is_set():
+                return
+            sender = threading.Thread(target=self._flush_loop, daemon=True)
+            sender.start()
+            self._flush_thread = sender
 
     def stop(self, timeout: float = 5.0) -> None:
+        deadline = time.monotonic() + timeout
+        with self._lock:
+            if self._closed:
+                return
+            self._stop_event.set()
+            self._wake_event.set()
         self._stage_all_streams()
-        self._stop_event.set()
-        self._wake_event.set()
+        self._store_staged(deadline)
         if self._flush_thread is not None:
-            self._flush_thread.join(timeout=timeout)
-            if self._flush_thread.is_alive():
+            self._flush_thread.join(timeout=max(0, deadline - time.monotonic()))
+        with self._lock:
+            if self._closed:
+                return
+            if self._unstored:
+                raise RuntimeError(f"{self._unstored} records remain unstored in memory")
+            if self._flush_thread is not None and self._flush_thread.is_alive():
                 # still mid-request; closing the buffer now would crash it
                 return
+            self._closed = True
         self._send_pending()
         self._buffer.close()
 
@@ -109,7 +165,7 @@ class IngestClient:
         frame_path: str | None = None,
         exposure_ms: float | None = None,
     ) -> None:
-        if SHA256_BLOB_REF_PATTERN.fullmatch(blob_ref) is None:
+        if not isinstance(blob_ref, str) or SHA256_BLOB_REF_PATTERN.fullmatch(blob_ref) is None:
             raise ValueError("blob_ref must be sha256 followed by 64 lowercase hex characters")
         self._record(
             "frames",
@@ -136,49 +192,99 @@ class IngestClient:
         return blob_ref
 
     def _record(self, stream: str, fields: dict) -> None:
+        record = _snapshot(fields)
         with self._lock:
-            seq = len(self._pending_records[stream])
-            self._pending_records[stream].append({"seq": seq, **fields})
-            should_flush = len(self._pending_records[stream]) >= self._batch_size
-        if should_flush:
-            self._stage_batch(stream)
+            if self._stop_event.is_set():
+                raise RuntimeError("Cannot record after stop()")
+            if self._unstored >= MAX_UNSTORED_RECORDS:
+                # Only the sender retries storage here: a locked file can take seconds.
+                self._wake_event.set()
+                raise RuntimeError(f"Cannot accept more than {self._unstored} unstored records")
+            records = self._pending_records[stream]
+            records.append({"seq": len(records), **record})
+            self._unstored += 1
+            full = len(records) >= self._batch_size
+            if full:
+                self._stage_batch(stream)
+        if full:
+            self._store_staged()
             self._wake_event.set()
 
     def _stage_batch(self, stream: str) -> None:
-        with self._lock:
-            records = self._pending_records[stream]
-            if not records:
-                return
+        records = self._pending_records[stream]
+        if records:
+            self._staged.append((uuid.uuid4(), stream, records))
             self._pending_records[stream] = []
-        self._buffer.enqueue(uuid.uuid4(), self._run_id, stream, records)
+
+    def _store_staged(self, deadline: float | None = None) -> None:
+        timeout = -1 if deadline is None else max(0, deadline - time.monotonic())
+        if not self._store_lock.acquire(timeout=timeout):
+            return
+        try:
+            while True:
+                with self._lock:
+                    if not self._staged:
+                        return
+                    batch_id, stream, records = self._staged[0]
+                try:
+                    self._buffer.enqueue(batch_id, self._run_id, stream, records)
+                except sqlite3.Error as exc:
+                    self._warn("unstored, will retry", str(batch_id), exc)
+                    return
+                with self._lock:
+                    self._staged.popleft()
+                    self._unstored -= len(records)
+        finally:
+            self._store_lock.release()
 
     def _stage_all_streams(self) -> None:
-        for stream in STREAM_NAMES:
-            self._stage_batch(stream)
+        with self._lock:
+            for stream in STREAM_NAMES:
+                self._stage_batch(stream)
 
     def _flush_loop(self) -> None:
         while not self._stop_event.is_set():
-            self._stage_all_streams()
+            self._store_staged()
             self._send_pending()
             # clear after waiting, not before, so a wake during send isn't missed
             self._wake_event.wait(self._flush_interval_s)
             self._wake_event.clear()
+            self._stage_all_streams()
 
     def _send_pending(self) -> None:
-        for batch_id, run_id, stream, records in self._buffer.pending():
+        try:
+            self._deliver_batches()
+        except sqlite3.Error as exc:
+            self._warn("delivery deferred, will retry", "queue", exc)
+
+    def _deliver_batches(self) -> None:
+        for batch in self._buffer.pending():
+            try:
+                self._deliver(*batch)
+            except sqlite3.Error as exc:
+                self._warn("not updated in the local queue", batch[0], exc)
+
+    def _deliver(self, batch_id: str, run_id: int, stream: str, records: list[dict]) -> None:
+        if batch_id not in self._delivered and batch_id not in self._blocked:
             try:
                 post_batch(self._http_client, run_id, stream, batch_id, records)
             except PermanentTransportError as exc:
-                self._buffer.mark_blocked(uuid.UUID(batch_id), str(exc))
                 self._warn("blocked", batch_id, exc)
-                continue
+                self._blocked[batch_id] = str(exc)
             except TransportError as exc:
-                self._buffer.record_error(uuid.UUID(batch_id), str(exc))
                 self._warn("still queued, will retry", batch_id, exc)
-                continue
-            self._buffer.mark_sent(uuid.UUID(batch_id))
+                self._buffer.record_error(batch_id, str(exc))
+                return
+            else:
+                self._delivered.add(batch_id)
+        if batch_id in self._blocked:
+            self._buffer.mark_blocked(batch_id, self._blocked[batch_id])
+            del self._blocked[batch_id]
+            return
+        self._buffer.mark_sent(batch_id)
+        self._delivered.discard(batch_id)
 
-    def _warn(self, outcome: str, batch_id: str, exc: TransportError) -> None:
+    def _warn(self, outcome: str, batch_id: str, exc: Exception) -> None:
         now = time.monotonic()
         if now >= self._next_warning_at.get(outcome, now):
             self._next_warning_at[outcome] = now + WARNING_INTERVAL_S

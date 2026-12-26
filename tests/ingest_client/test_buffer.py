@@ -1,8 +1,27 @@
 import json
 import sqlite3
 import uuid
+from unittest.mock import MagicMock
+
+import pytest
 
 from balise_client.buffer import SqliteBatchBuffer
+
+
+@pytest.mark.parametrize("encoding", ["UTF-16le", "UTF-16be"])
+def test_pending_decodes_payload_in_database_encoding(monkeypatch, encoding):
+    batch_id = str(uuid.uuid4())
+    records = [{"seq": 0, "object_id": "vélo"}]
+    payload = json.dumps(records, ensure_ascii=False).encode(encoding)
+    connection = MagicMock()
+    cursor = connection.execute.return_value
+    cursor.fetchone.return_value = (encoding,)
+    cursor.fetchall.return_value = [(batch_id, 1, "ttc", payload)]
+    monkeypatch.setattr(sqlite3, "connect", lambda *args, **kwargs: connection)
+
+    buffer = SqliteBatchBuffer("buffer.sqlite")
+    assert buffer.pending() == [(batch_id, 1, "ttc", records)]
+    buffer.close()
 
 
 def test_enqueue_then_pending_returns_the_batch(tmp_path):
@@ -110,3 +129,20 @@ def test_open_upgrades_old_schema_without_losing_pending_batches(tmp_path):
     }
     fresh_inspector.close()
     assert {"status", "last_error"} <= fresh_columns
+
+
+def test_failed_commit_rolls_back_before_retry(tmp_path):
+    path = tmp_path / "buffer.sqlite"
+    buffer = SqliteBatchBuffer(path)
+    buffer._conn.execute("PRAGMA busy_timeout = 0")
+    reader = sqlite3.connect(path)
+    reader.execute("BEGIN")
+    reader.execute("SELECT * FROM pending_batches")
+    batch_id = uuid.uuid4()
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        buffer.enqueue(batch_id, 1, "poses", [])
+    reader.close()
+    assert buffer.pending() == []
+    buffer.enqueue(batch_id, 1, "poses", [])
+    assert buffer.pending() == [(str(batch_id), 1, "poses", [])]
+    buffer.close()

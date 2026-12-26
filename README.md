@@ -96,7 +96,9 @@ finally:
 http.patch(f"/runs/{run_id}", json={"mark_ended": True}).raise_for_status()
 ```
 
-`stop()` can leave batches queued, so reopen the same SQLite file to [retry them](docs/DESIGN.md#client-delivery).
+Once `stop()` begins, the client rejects new records, even if shutdown times out.
+If it reports unstored records, check local storage and call `stop()` again on the same client.
+For batches already saved, reopen the same SQLite file to [retry delivery](docs/DESIGN.md#client-delivery).
 
 ## Reading data
 
