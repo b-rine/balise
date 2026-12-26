@@ -46,19 +46,35 @@ a new UUID stores them again.
 
 ## Client delivery
 
-`IngestClient` collects records in memory by stream. A crash can lose
-records still in memory. Before sending, it saves each batch in SQLite.
+Each `record_*` call snapshots its inputs, including nested objects. Non-finite
+numbers and values that cannot be encoded as UTF-8 JSON raise `ValueError`
+before queuing. NumPy scalars work when `.item()` returns a native JSON scalar.
+
+`IngestClient` collects records by stream and saves each batch in SQLite
+before sending. If a write fails, the client retries staged batches oldest
+first with their original UUIDs and per-batch sequence numbers. A crash can
+lose records still in memory. The client keeps up to 100,000 unstored records
+across all streams, including partial batches. At the limit `record_*` raises
+`RuntimeError` at once without accepting the record, and the sender keeps
+retrying storage. `record_*` also raises after a successful `stop()`.
+The limit counts records, so memory use depends on their size.
+
 Reopen the same `buffer_path` and start the client to retry pending batches.
 The default file is `balise_buffer_run{run_id}.sqlite` in the working directory.
 
 A batch leaves the queue only when the server answers 202. A 4xx response other
 than 408 or 429 marks it `blocked` in `pending_batches`, and the sender skips it.
-Anything else, including a network error or a redirect, leaves it pending for
-retry. Both cases store the reason in `last_error`. The client logs each kind at
-most once a minute.
+The sender also blocks unreadable or unencodable JSON in existing buffers
+and continues with later batches. Other HTTP responses and network errors
+leave the batch pending for retry. If SQLite cannot remove a delivered batch,
+the client remembers not to resend it while it runs, and later batches still go
+out. The queue stores the reason in `last_error`.
+Transport warnings are rate limited to one per kind per minute.
 
-`stop()` stages remaining records and waits for the sender. If the sender
-is still busy after the join timeout, it returns. Otherwise it tries pending
+`stop()` stages remaining records and waits for the sender. If any records
+remain unstored, it raises `RuntimeError` with the count, even on timeout.
+Keep the client alive and call `stop()` again after fixing storage. Otherwise
+it returns if the sender is still busy after the join timeout, or tries pending
 batches once more. Either path can leave work queued. Marking a run ended
 only sets a timestamp. It neither confirms delivery nor prevents later writes.
 

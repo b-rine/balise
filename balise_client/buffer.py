@@ -1,3 +1,4 @@
+import contextlib
 import json
 import sqlite3
 import threading
@@ -15,7 +16,7 @@ class SqliteBatchBuffer:
     def __init__(self, db_path: str | Path) -> None:
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS pending_batches (
@@ -36,48 +37,56 @@ class SqliteBatchBuffer:
                 )
             if "last_error" not in columns:
                 self._conn.execute("ALTER TABLE pending_batches ADD COLUMN last_error TEXT")
-            self._conn.commit()
 
     def enqueue(self, batch_id: UUID, run_id: int, stream: str, records: list[dict]) -> None:
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute(
-                "INSERT INTO pending_batches (batch_id, run_id, stream, payload_json) VALUES (?, ?, ?, ?)",
-                (str(batch_id), run_id, stream, json.dumps(records)),
+                "INSERT INTO pending_batches (batch_id, run_id, stream, payload_json) VALUES (?, ?, ?, ?)"
+                " ON CONFLICT(batch_id) DO NOTHING",
+                (str(batch_id), run_id, stream, json.dumps(records, allow_nan=False)),
             )
-            self._conn.commit()
 
     def pending(self) -> list[tuple[str, int, str, list[dict]]]:
         with self._lock:
             rows = self._conn.execute(
                 """
-                SELECT batch_id, run_id, stream, payload_json
+                SELECT batch_id, run_id, stream, CAST(payload_json AS BLOB)
                 FROM pending_batches
                 WHERE status != 'blocked'
                 ORDER BY rowid
                 """
             ).fetchall()
-        return [(batch_id, run_id, stream, json.loads(payload)) for batch_id, run_id, stream, payload in rows]
+        batches = []
+        for batch_id, run_id, stream, payload in rows:
+            try:
+                records = json.loads(payload.decode("utf-8"))
+                body = {"batch_id": batch_id, "records": records}
+                json.dumps(body, allow_nan=False, ensure_ascii=False).encode("utf-8")
+            except (ValueError, TypeError, OverflowError, RecursionError) as exc:
+                # A row that can't be marked is skipped again next time.
+                with contextlib.suppress(sqlite3.Error):
+                    self.mark_blocked(batch_id, f"Invalid batch JSON: {exc}")
+                continue
+            batches.append((batch_id, run_id, stream, records))
+        return batches
 
     def mark_sent(self, batch_id: UUID) -> None:
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute("DELETE FROM pending_batches WHERE batch_id = ?", (str(batch_id),))
-            self._conn.commit()
 
     def record_error(self, batch_id: UUID, error: str) -> None:
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute(
                 "UPDATE pending_batches SET last_error = ? WHERE batch_id = ? AND last_error IS NOT ?",
                 (error, str(batch_id), error),
             )
-            self._conn.commit()
 
-    def mark_blocked(self, batch_id: UUID, error: str) -> None:
-        with self._lock:
+    def mark_blocked(self, batch_id: UUID | str, error: str) -> None:
+        with self._lock, self._conn:
             self._conn.execute(
                 "UPDATE pending_batches SET status = 'blocked', last_error = ? WHERE batch_id = ?",
                 (error, str(batch_id)),
             )
-            self._conn.commit()
 
     def close(self) -> None:
         with self._lock:
