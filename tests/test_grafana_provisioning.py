@@ -59,3 +59,12 @@ def test_grafana_timescale_database():
     config = yaml.safe_load((DATASOURCE_DIR / "timescale.yml").read_text())
     datasource, = config["datasources"]
     assert datasource["jsonData"]["database"] == "balise"
+
+
+def test_mean_hz_uses_sample_intervals_for_every_stream():
+    dashboard = json.loads((DASHBOARD_DIR / "balise-overview.json").read_text())
+    panel = next(panel for panel in dashboard["panels"] if "Mean Hz" in panel["title"])
+    queries = panel["targets"][0]["rawSql"].split("UNION ALL")
+    assert len(queries) == 5
+    for query in queries:
+        assert "(count(*) - 1) / NULLIF(max(t) - min(t), 0)" in query
