@@ -14,7 +14,7 @@ def test_path_length_m_empty_or_single_point_is_zero():
 
 
 def test_mean_hz_computes_rate_from_span():
-    assert mean_hz(sample_count=5, t_min=0.0, t_max=0.4) == pytest.approx(12.5)
+    assert mean_hz(sample_count=5, t_min=0.0, t_max=0.4) == pytest.approx(10.0)
 
 
 def test_mean_hz_none_when_fewer_than_two_samples():

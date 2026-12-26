@@ -17,6 +17,10 @@ Send `X-API-Key` on data requests. A missing or invalid key returns 401.
 Both lists sort by increasing ID. Pass the last ID as `after` to exclude it
 and earlier rows. Routes under `/runs/{id}` return 404 for an unknown run.
 
+For each stream, `mean_hz` is the number of intervals (`sample_count - 1`)
+divided by the time between the first and last samples in seconds. It is
+`null` for fewer than two samples or a zero span.
+
 ## Writing a stream
 
 POST to `/runs/{id}/{stream}` with a UUID and a nonempty array of records.

@@ -20,7 +20,7 @@ def mean_hz(sample_count: int, t_min: float | None, t_max: float | None) -> floa
     span = t_max - t_min
     if span <= 0:
         return None
-    return sample_count / span
+    return (sample_count - 1) / span
 
 
 def compute_drift(

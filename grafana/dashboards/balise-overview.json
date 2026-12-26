@@ -64,7 +64,7 @@
       "datasource": { "type": "postgres", "uid": "balise-timescale" },
       "targets": [
         {
-          "rawSql": "SELECT 'poses' AS stream, count(*) AS samples, count(*) / NULLIF(max(t) - min(t), 0) AS mean_hz FROM poses WHERE run_id = $run_id UNION ALL SELECT 'imu', count(*), count(*) / NULLIF(max(t) - min(t), 0) FROM imu_samples WHERE run_id = $run_id UNION ALL SELECT 'frames', count(*), count(*) / NULLIF(max(t) - min(t), 0) FROM frame_meta WHERE run_id = $run_id UNION ALL SELECT 'ttc', count(*), count(*) / NULLIF(max(t) - min(t), 0) FROM ttc_estimates WHERE run_id = $run_id UNION ALL SELECT 'fpga_metrics', count(*), count(*) / NULLIF(max(t) - min(t), 0) FROM fpga_metrics WHERE run_id = $run_id",
+          "rawSql": "SELECT 'poses' AS stream, count(*) AS samples, (count(*) - 1) / NULLIF(max(t) - min(t), 0) AS mean_hz FROM poses WHERE run_id = $run_id UNION ALL SELECT 'imu', count(*), (count(*) - 1) / NULLIF(max(t) - min(t), 0) FROM imu_samples WHERE run_id = $run_id UNION ALL SELECT 'frames', count(*), (count(*) - 1) / NULLIF(max(t) - min(t), 0) FROM frame_meta WHERE run_id = $run_id UNION ALL SELECT 'ttc', count(*), (count(*) - 1) / NULLIF(max(t) - min(t), 0) FROM ttc_estimates WHERE run_id = $run_id UNION ALL SELECT 'fpga_metrics', count(*), (count(*) - 1) / NULLIF(max(t) - min(t), 0) FROM fpga_metrics WHERE run_id = $run_id",
           "format": "table"
         }
       ]

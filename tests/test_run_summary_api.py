@@ -36,7 +36,7 @@ async def test_summary_reports_sample_counts_and_mean_hz(client):
     assert body["run_id"] == run_id
     assert body["sample_counts"]["poses"] == 5
     assert body["sample_counts"]["imu"] == 0
-    assert body["mean_hz"]["poses"] == pytest.approx(5 / 0.4)
+    assert body["mean_hz"]["poses"] == pytest.approx(10.0)
     assert body["mean_hz"]["imu"] is None
 
 
