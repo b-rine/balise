@@ -2,6 +2,8 @@ import json
 import sqlite3
 import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -9,7 +11,7 @@ import pytest
 from balise_client.client import IngestClient
 
 
-def make_client(tmp_path, sent, batch_size=1):
+def make_client(tmp_path, sent, batch_size=1, flush_interval_s=0.01):
     def handler(request):
         sent.append(json.loads(request.content))
         return httpx.Response(202)
@@ -17,7 +19,7 @@ def make_client(tmp_path, sent, batch_size=1):
     return IngestClient(
         run_id=1, buffer_path=str(tmp_path / "buffer.sqlite"), batch_size=batch_size,
         http_client=httpx.Client(base_url="http://test", transport=httpx.MockTransport(handler)),
-        flush_interval_s=0.01,
+        flush_interval_s=flush_interval_s,
     )
 
 
@@ -38,6 +40,19 @@ def test_bad_record_rejected_before_queueing(tmp_path, bad):
         client.record_ttc(0, "car", 1, {"box": [bad]})
     assert client._pending_records["ttc"] == []
     client.stop()
+
+
+def test_deep_record_cannot_block_later_batches(tmp_path):
+    sent = []
+    client = make_client(tmp_path, sent)
+    box = {}
+    for _ in range(128):
+        box = {"child": box}
+    with pytest.raises(ValueError, match="JSON"):
+        client.record_ttc(0, "car", 1, box)
+    client.record_ttc(1, "car", 2)
+    client.stop()
+    assert [r["t"] for batch in sent for r in batch["records"]] == [1]
 
 
 def test_record_snapshots_nested_values_and_scalars(tmp_path):
@@ -221,3 +236,163 @@ def test_slow_storage_does_not_block_other_records(tmp_path, monkeypatch):
         filler.join(5)
     client.stop()
     assert sum(len(batch["records"]) for batch in sent) == 3
+
+
+def test_timed_out_stop_rejects_records_and_can_finish(tmp_path, monkeypatch):
+    client = make_client(tmp_path, [], batch_size=2)
+    busy = threading.Event()
+    release = threading.Event()
+
+    def wait_for_release(*args):
+        busy.set()
+        assert release.wait(5)
+
+    monkeypatch.setattr("balise_client.client.post_batch", wait_for_release)
+    client.record_ttc(0, "car", 1)
+    client.start()
+    try:
+        assert busy.wait(2)
+        client.stop(timeout=0)
+    finally:
+        release.set()
+        client._flush_thread.join(2)
+    with pytest.raises(RuntimeError, match="after stop"):
+        client.record_ttc(1, "car", 1)
+    client.stop()
+    assert client._closed
+
+
+def test_stop_times_out_while_sender_is_storing(tmp_path, monkeypatch):
+    sent = []
+    client = make_client(tmp_path, sent, batch_size=2)
+    storing = threading.Event()
+    release = threading.Event()
+    enqueue = client._buffer.enqueue
+
+    def slow_enqueue(*args):
+        storing.set()
+        assert release.wait(5)
+        enqueue(*args)
+
+    monkeypatch.setattr(client._buffer, "enqueue", slow_enqueue)
+    client.record_ttc(0, "car", 1)
+    client.start()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        try:
+            assert storing.wait(2)
+            stopped = pool.submit(client.stop, timeout=0)
+            with pytest.raises(RuntimeError, match="1 record"):
+                stopped.result(timeout=1)
+            assert client._stop_event.is_set()
+        finally:
+            release.set()
+            client.stop()
+    assert len(sent) == 1
+
+
+def test_startup_does_not_split_a_size_threshold_batch(tmp_path, monkeypatch):
+    sent = []
+    client = make_client(tmp_path, sent, batch_size=2, flush_interval_s=60)
+    initial_pass = threading.Event()
+    delivered = threading.Event()
+    send = client._send_pending
+
+    def observe_send():
+        send()
+        initial_pass.set()
+        if sent:
+            delivered.set()
+
+    monkeypatch.setattr(client, "_send_pending", observe_send)
+    client.record_ttc(0, "car", 1)
+    client.start()
+    try:
+        assert initial_pass.wait(2)
+        assert not sent
+        client.record_ttc(1, "car", 2)
+        assert delivered.wait(2)
+        assert [r["t"] for r in sent[0]["records"]] == [0, 1]
+    finally:
+        client.stop()
+
+
+def test_start_retries_after_thread_creation_fails(tmp_path, monkeypatch):
+    client = make_client(tmp_path, [])
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", Mock(side_effect=RuntimeError("no thread")))
+        with pytest.raises(RuntimeError, match="no thread"):
+            client.start()
+    client.start()
+    try:
+        assert client._flush_thread.is_alive()
+    finally:
+        client.stop()
+
+
+def test_repeated_start_keeps_one_sender(tmp_path):
+    client = make_client(tmp_path, [])
+    client.start()
+    sender = client._flush_thread
+    try:
+        client.start()
+        assert client._flush_thread is sender
+    finally:
+        client.stop()
+        sender.join(2)
+
+
+def test_concurrent_stops_finish_delivery_once(tmp_path, monkeypatch):
+    client = make_client(tmp_path, [])
+    joined = threading.Barrier(2, timeout=2)
+    sender = Mock()
+    sender.join.side_effect = lambda timeout: joined.wait()
+    sender.is_alive.return_value = False
+    monkeypatch.setattr(client, "_flush_thread", sender)
+    monkeypatch.setattr(client, "_send_pending", Mock())
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        other = pool.submit(client.stop)
+        client.stop()
+        other.result(timeout=2)
+    client._send_pending.assert_called_once_with()
+
+
+def test_failed_block_retries_only_the_status_update(tmp_path, monkeypatch):
+    sent = []
+    client = make_client(tmp_path, sent)
+    mark_blocked = client._buffer.mark_blocked
+    attempts = []
+
+    def reject(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(422, text="bad record")
+
+    def fail_once(batch_id, error):
+        attempts.append((batch_id, error))
+        if len(attempts) == 1:
+            raise sqlite3.OperationalError("busy")
+        mark_blocked(batch_id, error)
+
+    monkeypatch.setattr(client._buffer, "mark_blocked", fail_once)
+    client._http_client = httpx.Client(base_url="http://test", transport=httpx.MockTransport(reject))
+    client.record_ttc(0, "car", 1)
+    client._send_pending()
+    client._send_pending()
+    assert len(sent) == 1
+    assert attempts == [(sent[0]["batch_id"], "unexpected status 422: bad record")] * 2
+    assert client._buffer.pending() == []
+    client.stop()
+
+
+def test_invalid_batch_id_does_not_hold_back_later_batches(tmp_path):
+    sent = []
+    client = make_client(tmp_path, sent)
+    with sqlite3.connect(tmp_path / "buffer.sqlite") as db:
+        db.execute(
+            "INSERT INTO pending_batches (batch_id, run_id, stream, payload_json) VALUES ('broken',1,'ttc','[]')"
+        )
+    client.record_ttc(1, "car", 2)
+    client.stop()
+    assert len(sent) == 1
+    assert sent[0]["records"][0]["t"] == 1
+    assert db.execute("SELECT batch_id, status FROM pending_batches").fetchall() == [("broken", "blocked")]
+    db.close()

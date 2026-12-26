@@ -25,6 +25,7 @@ STREAM_NAMES = ("poses", "imu", "ttc", "fpga_metrics", "frames")
 SHA256_BLOB_REF_PATTERN = re.compile(r"sha256:[0-9a-f]{64}")
 WARNING_INTERVAL_S = 60.0
 MAX_UNSTORED_RECORDS = 100_000
+MAX_RECORD_DEPTH = 128
 
 
 def _scalar(value: object) -> int | float | bool | str:
@@ -36,10 +37,21 @@ def _scalar(value: object) -> int | float | bool | str:
     raise TypeError(f"unsupported value of type {type(value).__name__}")
 
 
+def _check_depth(container: dict | list, depth: int = 1) -> None:
+    if depth > MAX_RECORD_DEPTH:
+        raise ValueError(f"JSON record exceeds {MAX_RECORD_DEPTH} levels of nesting")
+    values = container.values() if isinstance(container, dict) else container
+    for value in values:
+        if isinstance(value, (dict, list)):
+            _check_depth(value, depth + 1)
+
+
 def _snapshot(fields: dict) -> dict:
     try:
         payload = json.dumps(fields, default=_scalar, allow_nan=False, ensure_ascii=False)
-        return json.loads(payload.encode("utf-8"))
+        record = json.loads(payload.encode("utf-8"))
+        _check_depth(record)
+        return record
     except (ValueError, TypeError, OverflowError, RecursionError) as exc:
         raise ValueError(f"Record must be finite UTF-8 JSON: {exc}") from exc
 
@@ -80,20 +92,30 @@ class IngestClient:
         self._closed = False
         # Sent, but still in the buffer because deleting the row failed.
         self._delivered: set[str] = set()
+        self._blocked: dict[str, str] = {}
 
     def start(self) -> None:
-        self._flush_thread = threading.Thread(target=self._flush_loop, daemon=True)
-        self._flush_thread.start()
+        with self._lock:
+            if self._flush_thread is not None or self._stop_event.is_set():
+                return
+            sender = threading.Thread(target=self._flush_loop, daemon=True)
+            sender.start()
+            self._flush_thread = sender
 
     def stop(self, timeout: float = 5.0) -> None:
-        if self._closed:
-            return
-        self._stage_all_streams()
-        self._stop_event.set()
-        self._wake_event.set()
-        if self._flush_thread is not None:
-            self._flush_thread.join(timeout=timeout)
+        deadline = time.monotonic() + timeout
         with self._lock:
+            if self._closed:
+                return
+            self._stop_event.set()
+            self._wake_event.set()
+        self._stage_all_streams()
+        self._store_staged(deadline)
+        if self._flush_thread is not None:
+            self._flush_thread.join(timeout=max(0, deadline - time.monotonic()))
+        with self._lock:
+            if self._closed:
+                return
             if self._unstored:
                 raise RuntimeError(f"{self._unstored} records remain unstored in memory")
             if self._flush_thread is not None and self._flush_thread.is_alive():
@@ -172,7 +194,7 @@ class IngestClient:
     def _record(self, stream: str, fields: dict) -> None:
         record = _snapshot(fields)
         with self._lock:
-            if self._closed:
+            if self._stop_event.is_set():
                 raise RuntimeError("Cannot record after stop()")
             if self._unstored >= MAX_UNSTORED_RECORDS:
                 # Only the sender retries storage here: a locked file can take seconds.
@@ -194,8 +216,11 @@ class IngestClient:
             self._staged.append((uuid.uuid4(), stream, records))
             self._pending_records[stream] = []
 
-    def _store_staged(self) -> None:
-        with self._store_lock:
+    def _store_staged(self, deadline: float | None = None) -> None:
+        timeout = -1 if deadline is None else max(0, deadline - time.monotonic())
+        if not self._store_lock.acquire(timeout=timeout):
+            return
+        try:
             while True:
                 with self._lock:
                     if not self._staged:
@@ -209,20 +234,22 @@ class IngestClient:
                 with self._lock:
                     self._staged.popleft()
                     self._unstored -= len(records)
+        finally:
+            self._store_lock.release()
 
     def _stage_all_streams(self) -> None:
         with self._lock:
             for stream in STREAM_NAMES:
                 self._stage_batch(stream)
-        self._store_staged()
 
     def _flush_loop(self) -> None:
         while not self._stop_event.is_set():
-            self._stage_all_streams()
+            self._store_staged()
             self._send_pending()
             # clear after waiting, not before, so a wake during send isn't missed
             self._wake_event.wait(self._flush_interval_s)
             self._wake_event.clear()
+            self._stage_all_streams()
 
     def _send_pending(self) -> None:
         try:
@@ -238,19 +265,23 @@ class IngestClient:
                 self._warn("not updated in the local queue", batch[0], exc)
 
     def _deliver(self, batch_id: str, run_id: int, stream: str, records: list[dict]) -> None:
-        if batch_id not in self._delivered:
+        if batch_id not in self._delivered and batch_id not in self._blocked:
             try:
                 post_batch(self._http_client, run_id, stream, batch_id, records)
             except PermanentTransportError as exc:
                 self._warn("blocked", batch_id, exc)
-                self._buffer.mark_blocked(uuid.UUID(batch_id), str(exc))
-                return
+                self._blocked[batch_id] = str(exc)
             except TransportError as exc:
                 self._warn("still queued, will retry", batch_id, exc)
-                self._buffer.record_error(uuid.UUID(batch_id), str(exc))
+                self._buffer.record_error(batch_id, str(exc))
                 return
-            self._delivered.add(batch_id)
-        self._buffer.mark_sent(uuid.UUID(batch_id))
+            else:
+                self._delivered.add(batch_id)
+        if batch_id in self._blocked:
+            self._buffer.mark_blocked(batch_id, self._blocked[batch_id])
+            del self._blocked[batch_id]
+            return
+        self._buffer.mark_sent(batch_id)
         self._delivered.discard(batch_id)
 
     def _warn(self, outcome: str, batch_id: str, exc: Exception) -> None:

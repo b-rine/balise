@@ -28,6 +28,7 @@ class SqliteBatchBuffer:
                 )
                 """
             )
+            self._encoding = self._conn.execute("PRAGMA encoding").fetchone()[0]
             columns = {
                 row[1] for row in self._conn.execute("PRAGMA table_info(pending_batches)")
             }
@@ -59,22 +60,25 @@ class SqliteBatchBuffer:
         batches = []
         for batch_id, run_id, stream, payload in rows:
             try:
-                records = json.loads(payload.decode("utf-8"))
+                if not isinstance(batch_id, str):
+                    raise ValueError("Expected a UUID string")
+                UUID(batch_id)
+                records = json.loads(payload.decode(self._encoding))
                 body = {"batch_id": batch_id, "records": records}
                 json.dumps(body, allow_nan=False, ensure_ascii=False).encode("utf-8")
             except (ValueError, TypeError, OverflowError, RecursionError) as exc:
                 # A row that can't be marked is skipped again next time.
                 with contextlib.suppress(sqlite3.Error):
-                    self.mark_blocked(batch_id, f"Invalid batch JSON: {exc}")
+                    self.mark_blocked(batch_id, f"Invalid batch ID or JSON: {exc}")
                 continue
             batches.append((batch_id, run_id, stream, records))
         return batches
 
-    def mark_sent(self, batch_id: UUID) -> None:
+    def mark_sent(self, batch_id: UUID | str) -> None:
         with self._lock, self._conn:
             self._conn.execute("DELETE FROM pending_batches WHERE batch_id = ?", (str(batch_id),))
 
-    def record_error(self, batch_id: UUID, error: str) -> None:
+    def record_error(self, batch_id: UUID | str, error: str) -> None:
         with self._lock, self._conn:
             self._conn.execute(
                 "UPDATE pending_batches SET last_error = ? WHERE batch_id = ? AND last_error IS NOT ?",

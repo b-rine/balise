@@ -1,10 +1,27 @@
 import json
 import sqlite3
 import uuid
+from unittest.mock import MagicMock
 
 import pytest
 
 from balise_client.buffer import SqliteBatchBuffer
+
+
+@pytest.mark.parametrize("encoding", ["UTF-16le", "UTF-16be"])
+def test_pending_decodes_payload_in_database_encoding(monkeypatch, encoding):
+    batch_id = str(uuid.uuid4())
+    records = [{"seq": 0, "object_id": "vélo"}]
+    payload = json.dumps(records, ensure_ascii=False).encode(encoding)
+    connection = MagicMock()
+    cursor = connection.execute.return_value
+    cursor.fetchone.return_value = (encoding,)
+    cursor.fetchall.return_value = [(batch_id, 1, "ttc", payload)]
+    monkeypatch.setattr(sqlite3, "connect", lambda *args, **kwargs: connection)
+
+    buffer = SqliteBatchBuffer("buffer.sqlite")
+    assert buffer.pending() == [(batch_id, 1, "ttc", records)]
+    buffer.close()
 
 
 def test_enqueue_then_pending_returns_the_batch(tmp_path):

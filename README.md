@@ -96,7 +96,8 @@ finally:
 http.patch(f"/runs/{run_id}", json={"mark_ended": True}).raise_for_status()
 ```
 
-If `stop()` reports unstored records, fix local storage and call it again on the same client.
+Once `stop()` begins, the client rejects new records, even if shutdown times out.
+If it reports unstored records, check local storage and call `stop()` again on the same client.
 For batches already saved, reopen the same SQLite file to [retry delivery](docs/DESIGN.md#client-delivery).
 
 ## Reading data
